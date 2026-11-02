@@ -1147,5 +1147,7 @@
   "لاحقًا": "Later",
   "اكتمال تجهيز التصدير": "Export preparation completed",
   "إلغاء استجابة التصدير": "Export response cancelled",
-  "إعادة ضبط التصفية": "Reset filters"
+  "إعادة ضبط التصفية": "Reset filters",
+  "إخفاء فلاتر السجل": "Hide log filters",
+  "تصفية السجل": "Filter log"
 }
