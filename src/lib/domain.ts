@@ -1,3 +1,4 @@
+import type { UserGroup } from './groups';
 export type Role = 'admin' | 'owner' | 'officer';
 export type Status = 'achieved' | 'partial' | 'behind' | 'empty';
 export type Attachment = {name:string;data:string};
@@ -8,7 +9,7 @@ export type Program = {id:string;name:string;sector:string;owner:string;start:st
 export type Request = {id:string;kpiId:string;kind:'update'|'change';period:string;value:number;note:string;status:'pending'|'approved'|'rejected';date:string;author:string;decision?:string;attachment?:Attachment};
 export type Audit = {id:string;action:string;actor:string;date:string};
 export type Settings = {organization:string;achieved:number;partial:number;cap:number;approval:boolean;vision:string;mission:string;workflow:'sequential'|'parallel';sla:number};
-export type AppState = {version:1;kpis:KPI[];objectives:Objective[];programs:Program[];requests:Request[];settings:Settings;users:{id:string;name:string;email:string;group:string}[];audit:Audit[];model:{nodes:string[];published:boolean}};
+export type AppState = {version:1;groups?:UserGroup[];kpis:KPI[];objectives:Objective[];programs:Program[];requests:Request[];settings:Settings;users:{id:string;name:string;email:string;group:string}[];audit:Audit[];model:{nodes:string[];published:boolean}};
 export const periods=['2026-Q1','2026-Q2','2026-Q3','2026-Q4'];
 export const periodLabel=(p:string)=>{const [y,q]=p.split('-Q');return `الربع ${['الأول','الثاني','الثالث','الرابع'][Number(q)-1]} ${y}`};
 export function reading(k:KPI,p:string){return k.readings.find(r=>r.period===p);}
