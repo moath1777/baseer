@@ -1149,5 +1149,7 @@
   "إلغاء استجابة التصدير": "Export response cancelled",
   "إعادة ضبط التصفية": "Reset filters",
   "إخفاء فلاتر السجل": "Hide log filters",
-  "تصفية السجل": "Filter log"
+  "تصفية السجل": "Filter log",
+  "هوية غير متحققة": "Unverified identity",
+  "حساب غير مضاف أو معطل": "Unregistered or disabled account"
 }
