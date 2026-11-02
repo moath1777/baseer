@@ -1,4 +1,6 @@
 'use client';
+import {withModel} from '@/lib/manual';
+import {resolveFields} from '@/lib/advanced';
 import {Empty} from './ui';
 import {type AppState,type KPI} from '@/lib/domain';
 export default function KpiExtras({data,k,tab,onOpen,onAchievement}:{data:AppState;k:KPI;tab:string;onOpen:(id:string)=>void;onAchievement:()=>void}){
@@ -6,6 +8,6 @@ export default function KpiExtras({data,k,tab,onOpen,onAchievement}:{data:AppSta
  if(tab==='children')return <>{k.children?.map(child=><button className="access-row full-row" onClick={()=>onOpen(child.id)} key={child.id}><strong>{data.kpis.find(k=>k.id===child.id)?.name??'مؤشر غير موجود'}</strong><span>الوزن: {child.weight} ←</span></button>)}{!k.children?.length&&<Empty text="لا توجد مؤشرات فرعية" hint="يحدد المشرف مؤشرات المستوى الأدنى في بطاقة المؤشر المركب."/>}</>;
  if(tab==='attachments'){const files=[...(k.files??[]),...k.readings.flatMap(r=>r.attachment?[r.attachment]:[])];return <>{files.map((a,i)=><a className="access-row" key={i} href={a.data} download={a.name}><strong>{a.name}</strong><span>تنزيل المرفق</span></a>)}{!files.length&&<Empty text="لا توجد مرفقات" hint="أرفق مستندًا عند تحديث المؤشر أو تعديل بطاقته."/>}</>;}
  if(tab==='achievements')return <><div className="section-bar"><h3>الإنجازات</h3><button className="button primary" onClick={onAchievement}>توثيق إنجاز</button></div>{k.achievements?.map((a,i)=><article className="note-card" key={i}><div><strong>{a.title}</strong><p>{a.description}</p><small>{a.date.slice(0,10)}</small>{a.attachment&&<a className="attachment" download={a.attachment.name} href={a.attachment.data}>{a.attachment.name}</a>}</div></article>)}{!k.achievements?.length&&<Empty text="لم تُوثق إنجازات بعد" hint="سجل الإنجاز ووصفه ومستنداته من هنا."/>}</>;
- if(tab==='custom')return <div className="detail-facts">{data.manual?.fields.filter(f=>f.visible).map(f=><div key={f.id}><small>{f.section} / {f.name}</small><strong>{k.values?.[f.id]||'—'}</strong>{f.bilingual&&<strong dir="ltr">{k.values?.[f.id+'-en']||'—'}</strong>}</div>)}</div>;
+ if(tab==='custom')return <div className="detail-facts">{resolveFields(withModel(data,k.strategyId),'kpi').filter(f=>f.visible).map(f=><div key={f.id}><small>{f.section} / {f.name}</small>{f.type==='مرفقات'?JSON.parse(k.values?.[f.id]||'[]').map((a:{name:string;data:string},i:number)=><a key={i} href={a.data} download={a.name}>{a.name}</a>):<strong>{k.values?.[f.id]||'—'}</strong>}{f.bilingual&&<strong dir="ltr">{k.values?.[f.id+'-en']||'—'}</strong>}</div>)}</div>;
  return null;
 }

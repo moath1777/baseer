@@ -1,0 +1,10 @@
+import {build} from 'esbuild';
+import {cp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
+import {resolve,sep} from 'node:path';
+const root=resolve('.'),destination=resolve('dist');
+if(!destination.startsWith(root+sep))throw new Error('Invalid output path');
+await rm(destination,{recursive:true,force:true});
+await mkdir('dist/server',{recursive:true});await mkdir('dist/.openai',{recursive:true});
+await build({entryPoints:['server/worker.ts'],outfile:'dist/server/index.js',bundle:true,format:'esm',target:'es2022',platform:'browser',minify:true,define:{__BASIR_HTML__:JSON.stringify(await readFile('out/index.html','utf8'))}});
+await cp('out','dist/client',{recursive:true});await cp('drizzle','dist/.openai/drizzle',{recursive:true});
+await writeFile('dist/.openai/hosting.json',await readFile('.openai/hosting.json'));

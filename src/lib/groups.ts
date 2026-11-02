@@ -1,3 +1,4 @@
+import {workflowSteps} from './manual.ts';
 import type { AppState } from './domain';
 export type UserGroup = { id:string; name:string; active:boolean; memberIds:string[] };
 export const defaultGroupNames=['Admin','Performance team','Performance team Directors','Strategic Team Directors','Sector Vice President','Strategic Vice President',"Minister’s Deputy",'Strategic Team','Ambassador','ملاك المؤشرات'];
@@ -13,5 +14,5 @@ export function saveGroup(s:AppState,group:UserGroup):AppState {
  const clean={...group,name,memberIds:[...new Set(group.memberIds)].filter(id=>s.users.some(u=>u.id===id))};
  return {...s,groups:groups.some(g=>g.id===group.id)?groups.map(g=>g.id===group.id?clean:g):[...groups,clean]};
 }
-export function deleteGroup(s:AppState,id:string):AppState{if(s.manual?.workflow.steps.some(step=>step.groupId===id)||s.requests.some(r=>r.status==='pending'&&r.workflow?.steps.some(step=>step.groupId===id)))throw new Error('المجموعة مستخدمة في مسار موافقات. أعد إسناد المسار قبل حذفها.');return {...s,groups:(s.groups??[]).filter(g=>g.id!==id),manual:s.manual?{...s.manual,access:{settings:s.manual.access.settings.filter(g=>g!==id),builder:s.manual.access.builder.filter(g=>g!==id)}}:undefined};}
+export function deleteGroup(s:AppState,id:string):AppState{if((s.manual?workflowSteps(s):[]).some(step=>step.groupId===id)||s.requests.some(r=>r.status==='pending'&&r.workflow&&workflowSteps({...s,manual:{...s.manual!,workflow:r.workflow}}).some(step=>step.groupId===id)))throw new Error('المجموعة مستخدمة في مسار موافقات. أعد إسناد المسار قبل حذفها.');return {...s,groups:(s.groups??[]).filter(g=>g.id!==id),manual:s.manual?{...s.manual,access:{settings:s.manual.access.settings.filter(g=>g!==id),builder:s.manual.access.builder.filter(g=>g!==id)}}:undefined};}
 export function deleteUser(s:AppState,id:string):AppState{return {...s,users:s.users.filter(u=>u.id!==id),groups:(s.groups??[]).map(g=>({...g,memberIds:g.memberIds.filter(m=>m!==id)}))};}

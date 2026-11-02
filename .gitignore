@@ -5,3 +5,6 @@ out/
 *.zip
 .env*
 .openai/*.local.*
+
+dist/
+.wrangler/

@@ -27,7 +27,8 @@
         "./src/*"
       ]
     },
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "jsxImportSource": "@/lib/locale"
   },
   "include": [
     "next-env.d.ts",

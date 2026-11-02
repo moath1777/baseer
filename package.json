@@ -4,22 +4,34 @@
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
-    "build": "next build",
+    "build": "next build && node scripts/build-worker.mjs",
     "start": "node scripts/serve.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/domain.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "next": "16.4.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "lucide-react": "^0.468.0",
-    "@fontsource/ibm-plex-sans-arabic": "^5.2.5"
+    "@fontsource/ibm-plex-sans-arabic": "^5.2.5",
+    "docx": "^9.5.1",
+    "esbuild": "^0.25.0",
+    "drizzle-orm": "^0.45.4",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
     "@types/node": "^22",
     "@types/react": "^19",
-    "@types/react-dom": "^19"
+    "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.0"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
   }
 }
