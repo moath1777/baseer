@@ -5,12 +5,13 @@ import {validGraph} from '../src/lib/advanced.ts';
 import {makeAudit,stateAudit,type AuditContext} from '../src/lib/audit.ts';
 import {principalFor,visibleState,authorizeUpdate,hasModule,type Principal} from './authorization.ts';
 import {insertAudit,decodeAudit,queryAudit,auditCSV,type AuditDB} from './audit-store.ts';
+import {importedWorkspace,IMPORT_ID} from './import-workspace.ts';
 declare const __BASIR_HTML__:string;
 type Env={BUCKET:Bucket;DB:AuditDB;ASSETS?:{fetch:(r:Request)=>Promise<Response>}};
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const pageLabels:Record<string,string>={dashboard:'لوحة الأداء',strategy:'الاستراتيجية',indicators:'مؤشرات الأداء',tasks:'مركز المهام',initiatives:'البرامج والمبادرات',reports:'التقارير',planner:'المخطط',builder:'منشئ الاستراتيجية',settings:'الإعدادات',business:'معلومات العمل',users:'المستخدمون والمجموعات',lists:'إدارة القوائم',access:'إمكانية الوصول',audit:'سجلات التدقيق',license:'الترخيص',model:'نموذج الاستراتيجية',fields:'التخطيط الرئيسي',roles:'الأدوار والموافقات',performance:'الأداء والحالات',notifications:'الإشعارات',element:'إعدادات العنصر',permissions:'إعدادات الاستراتيجية',changes:'طلبات التغيير'};
 const pages=new Set(['dashboard','strategy','indicators','tasks','initiatives','reports','planner','builder','settings']);
-function validateState(s:AppState){if(s?.version!==1||!s.settings||!s.manual||!Array.isArray(s.manual.lists)||!Array.isArray(s.manual.fields)||!s.manual.advanced)throw new Error('بيانات المساحة غير صالحة.');for(const rows of [s.kpis,s.users,s.objectives,s.programs,s.requests,s.groups])if(!Array.isArray(rows)||new Set(rows.map(v=>v.id)).size!==rows.length)throw new Error('السجلات ناقصة أو المعرفات مكررة.');for(const k of s.kpis)if(!k.id||!k.name||!(k.target>0)||!Array.isArray(k.readings)||!Array.isArray(k.comments)||!Array.isArray(k.plans))throw new Error('تعريف المؤشر غير صالح.');if(s.model.published){const error=validGraph(s.manual.advanced.graph);if(error)throw new Error(error);}}
+function validateState(s:AppState){if(s?.version!==1||!s.settings||!s.manual||!Array.isArray(s.manual.lists)||!Array.isArray(s.manual.fields)||!s.manual.advanced)throw new Error('بيانات المساحة غير صالحة.');for(const rows of [s.kpis,s.users,s.objectives,s.programs,s.requests,s.groups])if(!Array.isArray(rows)||new Set(rows.map(v=>v.id)).size!==rows.length)throw new Error('السجلات ناقصة أو المعرفات مكررة.');for(const k of s.kpis)if(!k.id||!k.name||!Number.isFinite(k.target)||k.target<0||!Array.isArray(k.readings)||!Array.isArray(k.comments)||!Array.isArray(k.plans))throw new Error('تعريف المؤشر غير صالح.');if(s.model.published){const error=validGraph(s.manual.advanced.graph);if(error)throw new Error(error);}}
 export default {async fetch(req:Request,env:Env):Promise<Response>{
  const url=new URL(req.url);if(!url.pathname.startsWith('/api/')){if(env.ASSETS)return env.ASSETS.fetch(req);if(url.pathname==='/'||url.pathname==='/index.html')return new Response(__BASIR_HTML__,{headers:{'Content-Type':'text/html; charset=utf-8'}});return new Response('Not found',{status:404});}
  const requestId=crypto.randomUUID(),identity=req.headers.get('oai-authenticated-user-id'),email=req.headers.get('oai-authenticated-user-email');
@@ -21,11 +22,31 @@ export default {async fetch(req:Request,env:Env):Promise<Response>{
   if(!identity||!email)return await fail(401,'تسجيل الدخول مطلوب.','access_denied');
   if(req.method!=='GET'&&req.headers.get('origin')!==url.origin)return await fail(403,'مصدر الطلب غير مسموح.','access_denied');
   let initialized=false;let row=await env.DB.prepare('SELECT * FROM workspaces WHERE id = ?').bind('main').first<{owner:string;state:string;revision:number}>();
-  if(!row){const s=upgrade(seed());s.audit=[];const ownerId=crypto.randomUUID();let name=req.headers.get('oai-authenticated-user-full-name')??email.split('@')[0];if(req.headers.get('oai-authenticated-user-full-name-encoding')==='percent-encoded-utf-8'){try{name=decodeURIComponent(name);}catch{}}s.users.push({id:ownerId,name:name.slice(0,120),email,identity,role:'admin',group:'Admin'});s.groups!.find(g=>g.name==='Admin')!.memberIds.push(ownerId);const init=await env.DB.prepare('INSERT OR IGNORE INTO workspaces (id,owner,state,revision) VALUES (?,?,?,1)').bind('main',identity,JSON.stringify(s)).run();initialized=!!init.meta?.changes;row=await env.DB.prepare('SELECT * FROM workspaces WHERE id = ?').bind('main').first();}
+  if(!row){const s=importedWorkspace();s.users=[];s.groups?.forEach(g=>g.memberIds=[]);s.audit=[];const ownerId=crypto.randomUUID();let name=req.headers.get('oai-authenticated-user-full-name')??email.split('@')[0];if(req.headers.get('oai-authenticated-user-full-name-encoding')==='percent-encoded-utf-8'){try{name=decodeURIComponent(name);}catch{}}s.users.push({id:ownerId,name:name.slice(0,120),email,identity,role:'admin',group:'Admin'});s.groups!.find(g=>g.name==='Admin')!.memberIds.push(ownerId);const init=await env.DB.prepare('INSERT OR IGNORE INTO workspaces (id,owner,state,revision) VALUES (?,?,?,1)').bind('main',identity,JSON.stringify(s)).run();initialized=!!init.meta?.changes;row=await env.DB.prepare('SELECT * FROM workspaces WHERE id = ?').bind('main').first();}
   if(!row)return await fail(503,'تعذر تهيئة مساحة العمل');
-  const state=upgrade(JSON.parse(row.state)),p=principalFor(state,identity,email,row.owner);if(!p){context.actorRole='unregistered';return await fail(403,'حسابك غير مضاف أو غير نشط في المساحة.','access_denied');}
+  let state=upgrade(JSON.parse(row.state));let p=principalFor(state,identity,email,row.owner);if(!p){context.actorRole='unregistered';return await fail(403,'حسابك غير مضاف أو غير نشط في المساحة.','access_denied');}
   context={...context,actor:p.name,actorId:p.userId,actorEmail:p.email,actorRole:p.role,revision:row.revision};
-  if(initialized)await write(makeAudit(context,'initialize','system','workspace','main','مساحة العمل',[],'success',{sampleData:true,indicators:state.kpis.length,users:state.users.length}));
+  if(p.owner&&url.pathname==='/api/state'&&req.method==='GET'&&state.importManifest?.id!==IMPORT_ID&&!await env.DB.prepare('SELECT id FROM workspace_snapshots WHERE id=?').bind(IMPORT_ID+'-after').first()){
+   const next=importedWorkspace(state),serialized=JSON.stringify(next),at=new Date().toISOString(),beforeId=IMPORT_ID+'-before',afterId=IMPORT_ID+'-after';
+   validateState(next);if(new TextEncoder().encode(serialized).length>1500000)return await fail(413,'حجم البيانات المستوردة يتجاوز حد المساحة.');
+   const event=makeAudit({...context,revision:row.revision+1,date:at},'bulk','system','workspace','main','استيراد ملفات الإدارة',[],'success',{importId:IMPORT_ID,beforeSnapshot:beforeId,afterSnapshot:afterId,sources:next.importManifest!.sources,counts:next.importManifest!.counts});
+   const result=await env.DB.batch([
+    env.DB.prepare('INSERT OR IGNORE INTO workspace_snapshots (id,workspace_id,revision,created_at,reason,state) SELECT ?,id,revision,?,?,state FROM workspaces WHERE id=? AND revision=?').bind(beforeId,at,'قبل استيراد Excel','main',row.revision),
+    env.DB.prepare('UPDATE workspaces SET state=?,revision=revision+1 WHERE id=? AND revision=?').bind(serialized,'main',row.revision),
+    env.DB.prepare('INSERT OR IGNORE INTO workspace_snapshots (id,workspace_id,revision,created_at,reason,state) SELECT ?,id,revision,?,?,state FROM workspaces WHERE id=? AND revision=?').bind(afterId,at,JSON.stringify({action:'استيراد Excel',counts:next.importManifest!.counts}),'main',row.revision+1),
+    insertAudit(env.DB,event,true)
+   ]);
+   if(!result[1].meta?.changes)return await fail(409,'تزامن تعديل أثناء نقل البيانات. أعد التحميل.','conflict');
+   row={...row,state:serialized,revision:row.revision+1};state=next;context.revision=row.revision;p=principalFor(state,identity,email,row.owner)!;
+  }
+  if(url.pathname==='/api/import-backup'&&req.method==='GET'){
+   if(!p.owner)return await fail(403,'النسخة السابقة متاحة لمالك المساحة فقط.','access_denied');
+   const snapshot=await env.DB.prepare('SELECT state FROM workspace_snapshots WHERE id=?').bind(IMPORT_ID+'-before').first<{state:string}>();
+   if(!snapshot)return await fail(404,'لا توجد نسخة سابقة لهذا الاستيراد.');
+   return new Response(snapshot.state,{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="basir-before-excel-import.json"','Cache-Control':'no-store'}});
+  }
+
+  if(initialized)await write(makeAudit(context,'initialize','system','workspace','main','مساحة العمل',[],'success',{sampleData:false,importId:IMPORT_ID,indicators:state.kpis.length,users:state.users.length}));
   const auditCookie=/\bbasir_audit_session=([a-f0-9-]{36})\b/.exec(req.headers.get('cookie')??'');if(auditCookie){const known=await env.DB.prepare("SELECT id FROM audit_events WHERE event='session_start' AND actor_id=? AND json_extract(payload,'$.sessionId')=? AND date>=? AND NOT EXISTS (SELECT 1 FROM audit_events WHERE event='logout' AND actor_id=? AND json_extract(payload,'$.sessionId')=?) LIMIT 1").bind(p.userId,auditCookie[1],new Date(Date.now()-28800000).toISOString(),p.userId,auditCookie[1]).first();if(known)context.sessionId=auditCookie[1];}
   if(url.pathname==='/api/audit'||url.pathname==='/api/audit/export'){
    if(req.method!=='GET')return await fail(405,'طريقة الطلب غير مدعومة.');if(!hasModule(state,p,'settings'))return await fail(403,'عرض سجل التدقيق يتطلب صلاحية الإعدادات.','access_denied');
