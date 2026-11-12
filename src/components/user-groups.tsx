@@ -9,6 +9,7 @@ import {emptyView,filterRecords} from '@/lib/filters';
 import {userFields,groupFields} from '@/lib/view-fields';
 import {Modal,Field,Empty} from './ui';
 export default function UserGroups({data,onChange,canManagePermissions=true}:{canManagePermissions?:boolean;data:AppState;onChange:(data:AppState,action:string)=>void|boolean|Promise<void|boolean>}){
+ if(data.trialMode){const ids=new Set(data.users.filter(u=>!u.trialActor).map(u=>u.id));data={...data,users:data.users.filter(u=>!u.trialActor),groups:data.groups?.map(g=>({...g,memberIds:g.memberIds.filter(id=>ids.has(id))}))};}
  const groups=data.groups??[];const [permission,setPermission]=useState('');const [userView,setUserView]=useState(emptyView),[groupView,setGroupView]=useState(emptyView);
  const [tab,setTab]=useState('users');const [search,setSearch]=useState('');const [dialog,setDialog]=useState<'group'|'user'|'delete-group'|'delete-user'|null>(null);const [selected,setSelected]=useState<string|null>(null);const [name,setName]=useState('');const [active,setActive]=useState(true);const [members,setMembers]=useState<string[]>([]);const [candidates,setCandidates]=useState<string[]>([]);const [memberSearch,setMemberSearch]=useState('');const [error,setError]=useState('');
  const close=useCallback(()=>{setDialog(null);setError('');},[]);
