@@ -187,6 +187,12 @@ html[dir=ltr] .pagination-direction svg {transform:rotate(180deg);}
 .empty-state p {font-size:12px;max-width:480px;}
 
 .paged-collection {min-width:0;scroll-margin-block-start:20px;}
+.performance-table table {min-width:940px;width:100%;table-layout:auto;}
+.performance-table th:first-child,.performance-table td:first-child {min-width:280px;width:32%;}
+.performance-table .kpi-name {width:100%;}
+.performance-table .kpi-symbol {flex-shrink:0;}
+.performance-table .sector-tag {white-space:normal;line-height:1.8;max-width:190px;}
+.performance-table:focus-visible {outline:2px solid var(--green);outline-offset:-2px;}
 .kpi-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;align-items:stretch;}
 .kpi-card {min-width:0;display:flex;flex-direction:column;text-align:start;padding:20px;border-radius:14px;gap:0;}
 .kpi-card[hidden] {display:none;}
@@ -294,3 +300,10 @@ body input[type=color]::-webkit-color-swatch {border:0;border-radius:5px;}
  .table-toolbar>select {flex:1 1 130px;min-width:0;}
 }
 @media(prefers-reduced-motion:reduce){.stat-card,.kpi-card,.program-detail-card{transition:none;}.stat-card:hover{transform:none;}}
+@media print{
+ .performance-table table {min-width:0;table-layout:fixed;}
+ .performance-table th:first-child,.performance-table td:first-child {min-width:0;width:32%;}
+ .performance-table .kpi-name {display:block;font-size:10px;}
+ .performance-table .kpi-symbol {display:none;}
+ .performance-table td,.performance-table th {white-space:normal;overflow-wrap:anywhere;padding:8px;}
+}
