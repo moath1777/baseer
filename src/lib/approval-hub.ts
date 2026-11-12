@@ -1,3 +1,4 @@
+import {migrateUserPermissions} from './user-roles.ts';
 import type {AppState,Attachment,KPI} from './domain.ts';
 import {measure,performance} from './domain.ts';
 import {evaluateFormula,trackingPeriods,isWindowOpen,withModel} from './manual.ts';
@@ -6,35 +7,39 @@ import {targetLabel,actualLabel} from './import-display.ts';
 export type ApprovalKind='update'|'change'|'plan'|'report';
 export const kindNames:Record<ApprovalKind,string>={update:'قيم أداء المؤشرات',change:'طلبات التغيير',plan:'الخطط التصحيحية',report:'اعتماد التقارير'};
 export const actionNames={submit:'إعداد وإرسال',approve:'موافقة / رفض',review:'مراجعة / رفض',comment:'مرئيات فقط',final:'اعتماد نهائي / رفض'};
-export type ApprovalRole={id:string;name:string;members:string[];binding:'members'|'owner'|'officer'};
+export type ApprovalRole={id:string;name:string;members?:string[];binding?:'members'|'owner'|'officer'};
 export type ApprovalStage={id:string;roleId:string;action:keyof typeof actionNames;days:number};
 export type ApprovalConfig={version:number;roles:ApprovalRole[];paths:Record<ApprovalKind,ApprovalStage[]>;weekend:number[];holidays:string[]};
 export type ApprovalPayload={note:string;attachment?:Attachment;x?:number;y?:number;value?:number;target?:number;changeType?:string;patch?:Record<string,string|number>;title?:string;owner?:string;due?:string;reportIds?:string[];reportRows?:string[][]};
 export type ApprovalEvent={id:string;at:string;actor:string;actorName:string;stage:number;action:string;note:string;cycle:number;attachment?:Attachment;payload?:ApprovalPayload};
 export type ApprovalCase={id:string;kind:ApprovalKind;kpiId?:string;period:string;title:string;createdBy:string;submitter:string;createdAt:string;status:'draft'|'pending'|'returned'|'approved';stage:number;enteredAt:string;dueAt?:string;reminders:number;cycle:number;config:ApprovalConfig;stages:ApprovalStage[];assignees:string[][];payload:ApprovalPayload;history:ApprovalEvent[]};
 export type ApprovalNotice={id:string;caseId:string;at:string;recipients:string[];text:string;readBy:string[]};
-export type ApprovalHub={config:ApprovalConfig;cases:ApprovalCase[];notices:ApprovalNotice[]};
+export type ApprovalHub={userRoleVersion?:1;config:ApprovalConfig;cases:ApprovalCase[];notices:ApprovalNotice[]};
 export type ApprovalActor={userId:string;role:string;name:string};
 export type ApprovalCommand={type:'configure'|'start'|'submit'|'decide'|'reassign'|'read';config?:ApprovalConfig;id?:string;kind?:ApprovalKind;kpiId?:string;period?:string;payload?:ApprovalPayload;decision?:'accept'|'reject'|'comment';note?:string;attachment?:Attachment;members?:string[];stage?:number;send?:boolean};
 export function defaultApprovalConfig():ApprovalConfig{
- const roles:ApprovalRole[]=[['ambassador','سفير الأداء','officer'],['owner','مالك المؤشر','owner'],['representative','ممثل إدارة الأداء المؤسسي','members'],['reports','قائد فريق التقارير','members'],['planning','قائد فريق التخطيط','members'],['authority','صاحب صلاحية الاعتماد النهائي','members'],['director','مدير إدارة الأداء المؤسسي','members']].map(([id,name,binding])=>({id,name,binding:binding as ApprovalRole['binding'],members:[]}));
+ const roles:ApprovalRole[]=[['ambassador','سفير الأداء'],['owner','مالك المؤشر'],['representative','ممثل إدارة الأداء المؤسسي'],['reports','قائد فريق التقارير'],['planning','قائد فريق التخطيط'],['authority','صاحب صلاحية الاعتماد النهائي'],['director','مدير إدارة الأداء المؤسسي']].map(([id,name])=>({id,name}));
  const step=(roleId:string,action:ApprovalStage['action'],days=0):ApprovalStage=>({id:roleId,roleId,action,days});
  return {version:1,roles,weekend:[5,6],holidays:[],paths:{update:[step('ambassador','submit',3),step('owner','approve',2),step('representative','approve',3),step('reports','approve',2),step('director','final',2)],change:[step('ambassador','submit'),step('owner','approve'),step('representative','approve'),step('planning','approve'),step('director','final')],plan:[step('ambassador','submit'),step('owner','approve'),step('representative','review'),step('director','final')],report:[step('representative','submit'),step('reports','review'),step('authority','comment'),step('director','final')]}};
 }
-export function ensureApprovalHub(s:AppState){s.approvalHub??={config:defaultApprovalConfig(),cases:[],notices:[]};return s;}
+export function ensureApprovalHub(s:AppState){s.approvalHub??={config:defaultApprovalConfig(),cases:[],notices:[]};migrateUserPermissions(s);syncApprovalAssignees(s);return s;}
 export function businessDue(start:string,days:number,c:Pick<ApprovalConfig,'weekend'|'holidays'>){
  if(!days)return undefined;const d=new Date(new Date(start).getTime()+10800000);let count=0;
  for(let guard=0;count<days&&guard<4000;guard++){d.setUTCDate(d.getUTCDate()+1);if(!c.weekend.includes(d.getUTCDay())&&!c.holidays.includes(d.toISOString().slice(0,10)))count++;}
  if(count<days)throw new Error('تقويم العمل لا يتيح حساب المهلة.');return new Date(d.getTime()-10800000).toISOString();
 }
-export function roleMembers(s:AppState,config:ApprovalConfig,roleId:string,k?:KPI){const r=config.roles.find(v=>v.id===roleId);if(!r)return [];return s.users.filter(u=>u.active!==false&&(r.members.includes(u.id)||r.binding==='owner'&&k?.owner===u.name||r.binding==='officer'&&k?.officer===u.name)).map(u=>u.id);}
-export function canStartApproval(s:AppState,kind:ApprovalKind,userId:string,role:string,k?:KPI){const c=s.approvalHub?.config;if(!c)return false;return role==='admin'||roleMembers(s,c,c.paths[kind][0].roleId,k).includes(userId);}
+export function roleMembers(s:AppState,config:ApprovalConfig,roleId:string,_k?:KPI){if(!config.roles.some(r=>r.id===roleId))return [];return s.users.filter(u=>u.active!==false&&u.approvalRoleId===roleId).map(u=>u.id);}
+/** Refresh only unfinished stages; completed decisions keep their original actors. */
+export function syncApprovalAssignees(s:AppState){const h=s.approvalHub;if(!h)return;for(const c of h.cases){if(c.status==='approved')continue;const from=c.status==='pending'?c.stage:0;for(let i=from;i<c.stages.length;i++){const before=c.assignees[i]??[];const ids=roleMembers(s,c.config,c.stages[i].roleId);if(i===0&&c.kind==='report'&&ids.includes(c.createdBy))c.assignees[i]=[c.createdBy];else c.assignees[i]=ids;const added=c.assignees[i].filter(id=>!before.includes(id));if(i===c.stage&&added.length)notify(h,c,added,'وصلت إليك حسب صلاحية حسابك: '+c.title,new Date().toISOString());}if(from===0&&!c.assignees[0].includes(c.submitter))c.submitter=c.assignees[0][0]??'';}}
+
+export function canStartApproval(s:AppState,kind:ApprovalKind,userId:string,role:string,k?:KPI){const c=s.approvalHub?.config;if(!c)return false;return roleMembers(s,c,c.paths[kind][0].roleId,k).includes(userId);}
 export function canReadCase(c:ApprovalCase,userId:string,role:string){return role==='admin'||c.createdBy===userId||c.submitter===userId||c.assignees.some(a=>a.includes(userId));}
-export function canDecideCase(s:AppState,c:ApprovalCase,userId:string){return c.status==='pending'&&s.users.some(u=>u.id===userId&&u.active!==false)&&c.assignees[c.stage]?.includes(userId);}
+export function canDecideCase(s:AppState,c:ApprovalCase,userId:string){return c.status==='pending'&&s.users.some(u=>u.id===userId&&u.active!==false)&&c.assignees[c.stage]?.includes(userId)&&s.users.some(u=>u.id===userId&&u.approvalRoleId===c.stages[c.stage].roleId);}
 export function validateApprovalConfig(c:ApprovalConfig,s:AppState){
  if(!c||!Array.isArray(c.roles)||!c.roles.length||c.roles.length>60||!Array.isArray(c.weekend)||c.weekend.length>6||c.weekend.some(d=>!Number.isInteger(d)||d<0||d>6)||!Array.isArray(c.holidays)||c.holidays.length>500||c.holidays.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))))throw new Error('راجع الأدوار وتقويم أيام العمل.');
  const ids=new Set(c.roles.map(r=>r.id));if(ids.size!==c.roles.length||new Set(c.roles.map(r=>r.name.trim())).size!==c.roles.length)throw new Error('أسماء الأدوار ومعرفاتها يجب أن تكون فريدة.');
- for(const r of c.roles)if(!r.id||!r.name.trim()||r.name.length>150||!['members','owner','officer'].includes(r.binding)||!Array.isArray(r.members)||r.members.some(id=>!s.users.some(u=>u.id===id)))throw new Error('تعريف الدور أو المستخدمين غير صالح.');
+ for(const r of c.roles)if(!r.id||!r.name.trim()||r.name.length>150||r.members?.length||r.binding&&r.binding!=='members')throw new Error('تُحدد صلاحية المستخدم من بطاقة المستخدم، وليس من تعريف الدور.');
+ for(const u of s.users)if(u.approvalRoleId&&!ids.has(u.approvalRoleId))throw new Error('الصلاحية مرتبطة بمستخدمين. غيّر صلاحياتهم من صفحة المستخدمين قبل حذفها.');
  for(const kind of Object.keys(kindNames) as ApprovalKind[]){const stages=c.paths?.[kind];if(!Array.isArray(stages)||stages.length<2||stages.length>15||stages[0].action!=='submit'||stages.at(-1)?.action!=='final'||new Set(stages.map(v=>v.id)).size!==stages.length)throw new Error('كل مسار يبدأ بالإعداد وينتهي بالاعتماد النهائي، ومعرفات المراحل لا تتكرر.');for(const [i,v] of stages.entries())if(!ids.has(v.roleId)||!Object.hasOwn(actionNames,v.action)||!Number.isInteger(v.days)||v.days<0||v.days>60||i>0&&v.action==='submit'||i<stages.length-1&&v.action==='final')throw new Error('راجع دور المرحلة وإجراءها ومدتها (من 0 إلى 60 يوم عمل).');}
  for(const old of s.approvalHub?.cases??[])if(old.status!=='approved'&&old.stages.some(v=>!ids.has(v.roleId)))throw new Error('لا يمكن حذف دور مرتبط بمعاملة جارية. أكمل المعاملات الجارية قبل حذف الدور.');
 }
@@ -63,21 +68,21 @@ function applyApproved(s:AppState,c:ApprovalCase,now:string){const k=s.kpis.find
 }
 export function approvalCommand(input:AppState,command:ApprovalCommand,actor:ApprovalActor,now=new Date().toISOString()):AppState{
  const s=ensureApprovalHub(structuredClone(input)),h=s.approvalHub!;if(!s.users.some(u=>u.id===actor.userId&&u.active!==false))throw new Error('المستخدم غير نشط.');tickApprovals(s,now);
- if(command.type==='configure'){if(actor.role!=='admin')throw new Error('إدارة الأدوار والمسارات متاحة للمشرف فقط.');validateApprovalConfig(command.config!,s);h.config=structuredClone(command.config!);h.config.version=(input.approvalHub?.config.version??0)+1;return s;}
+ if(command.type==='configure'){if(actor.role!=='admin')throw new Error('إدارة الأدوار والمسارات متاحة للمشرف فقط.');validateApprovalConfig(command.config!,s);h.config=structuredClone(command.config!);h.config.roles=h.config.roles.map(r=>({id:r.id,name:r.name}));h.config.version=(input.approvalHub?.config.version??0)+1;return s;}
  if(command.type==='read'){for(const n of h.notices)if((!command.id||n.id===command.id)&&n.recipients.includes(actor.userId)&&!n.readBy.includes(actor.userId))n.readBy.push(actor.userId);return s;}
  let c=h.cases.find(c=>c.id===command.id);
  if(command.type==='start'){
  const kind=command.kind!;if(!Object.hasOwn(kindNames,kind))throw new Error('نوع المعاملة غير صالح.');const k=s.kpis.find(k=>k.id===command.kpiId);
  if(!command.period||kind!=='report'&&k&&!trackingPeriods(k).includes(command.period))throw new Error('اختر فترة قياس صالحة.');
  if(kind!=='report'&&(!k||!elementAccess(s,actor.userId,actor.role as any,k.id)))throw new Error('المؤشر غير متاح.');if(!canStartApproval(s,kind,actor.userId,actor.role,k))throw new Error('إنشاء المعاملة غير مسند إلى دورك.');const config=structuredClone(h.config),stages=config.paths[kind],assignees=stages.map(st=>roleMembers(s,config,st.roleId,k));
- if(kind==='report')assignees[0]=[actor.userId];if(!assignees[0].length&&actor.role==='admin')assignees[0]=[actor.userId];
+ if(kind==='report')assignees[0]=[actor.userId];
  if(h.cases.some(v=>v.kind===kind&&v.kpiId===k?.id&&v.period===command.period&&v.status!=='approved'))throw new Error('توجد معاملة مماثلة جارية. افتحها وأكملها.');
  c={id:crypto.randomUUID(),kind,kpiId:k?.id,period:command.period??'',title:kindNames[kind]+' — '+(k?.name??command.period??''),createdBy:actor.userId,submitter:assignees[0][0],createdAt:now,status:'draft',stage:0,enteredAt:now,reminders:0,cycle:1,config,stages,assignees,payload:{note:''},history:[]};h.cases.push(c);enter(h,c,0,now);append(c,actor,'start','بدء المعاملة وبدء مهلة الإعداد',now);if(!command.send)return s;
  }
  if(!c)throw new Error('المعاملة غير موجودة.');
- if(command.type==='reassign'){if(actor.role!=='admin')throw new Error('إعادة الإسناد للمشرف فقط.');const i=command.stage!;if(!Number.isInteger(i)||i<0||i>=c.stages.length||c.status==='approved'||!command.members?.length||command.members.some(id=>!s.users.some(u=>u.id===id&&u.active!==false)))throw new Error('اختر مرحلة ومستخدمين نشطين.');const before=c.assignees[i].join('، ');c.assignees[i]=[...new Set(command.members)];if(i===0)c.submitter=c.assignees[0][0];append(c,actor,'reassign',`المرحلة ${i+1}: ${before} ← ${c.assignees[i].join('، ')}`,now);if(i===c.stage)notify(h,c,c.assignees[i],'أُسندت إليك: '+c.title,now);return s;}
+ if(command.type==='reassign')throw new Error('الصلاحية ثابتة في بطاقة المستخدم. عدّلها من المستخدمين والمجموعات.');
  if(command.type==='submit'||command.type==='start'){
- if(!['draft','returned'].includes(c.status)||!c.assignees[0].includes(actor.userId))throw new Error('التعديل وإعادة الإرسال متاحان لمُعدّ المعاملة فقط.');if(c.assignees.some(ids=>!ids.some(id=>s.users.some(u=>u.id===id&&u.active!==false))))throw new Error('توجد مرحلة بلا مستخدم نشط. على المشرف إكمال إسناد الأدوار أولًا.');
+ if(!['draft','returned'].includes(c.status)||!c.assignees[0].includes(actor.userId))throw new Error('التعديل وإعادة الإرسال متاحان لمُعدّ المعاملة فقط.');if(c.assignees.some(ids=>!ids.some(id=>s.users.some(u=>u.id===id&&u.active!==false))))throw new Error('توجد مرحلة بلا مستخدم نشط. على المشرف تحديد صلاحيات المستخدمين أولًا.');
  c.payload=cleanPayload(s,c,command.payload!,actor);if(c.status==='returned')c.cycle++;append(c,actor,'submit',c.payload.note,now,c.payload.attachment);c.history.at(-1)!.payload=structuredClone(c.payload);c.submitter=actor.userId;c.status='pending';enter(h,c,1,now);return s;
  }
  if(command.type!=='decide'||!canDecideCase(s,c,actor.userId))throw new Error('الإجراء متاح للمسؤول عن المرحلة الحالية فقط.');
