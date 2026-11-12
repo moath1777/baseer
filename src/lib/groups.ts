@@ -14,5 +14,16 @@ export function saveGroup(s:AppState,group:UserGroup):AppState {
  const clean={...group,name,memberIds:[...new Set(group.memberIds)].filter(id=>s.users.some(u=>u.id===id))};
  return {...s,groups:groups.some(g=>g.id===group.id)?groups.map(g=>g.id===group.id?clean:g):[...groups,clean]};
 }
-export function deleteGroup(s:AppState,id:string):AppState{if((s.manual?workflowSteps(s):[]).some(step=>step.groupId===id)||s.requests.some(r=>r.status==='pending'&&r.workflow&&workflowSteps({...s,manual:{...s.manual!,workflow:r.workflow}}).some(step=>step.groupId===id)))throw new Error('المجموعة مستخدمة في مسار موافقات. أعد إسناد المسار قبل حذفها.');return {...s,groups:(s.groups??[]).filter(g=>g.id!==id),manual:s.manual?{...s.manual,access:{settings:s.manual.access.settings.filter(g=>g!==id),builder:s.manual.access.builder.filter(g=>g!==id)}}:undefined};}
+export function deleteGroup(s:AppState,id:string):AppState{
+ const models=s.manual?.models??[];
+ const workflows=[...(s.manual?[s.manual.workflow]:[]),...models.flatMap(m=>m.configuration?.workflow?[m.configuration.workflow]:[]),...s.requests.filter(r=>r.status==='pending'&&r.workflow).map(r=>r.workflow!)];
+ if(workflows.some(workflow=>workflowSteps({...s,manual:{...s.manual!,workflow}}).some(step=>step.groupId===id)))throw new Error('المجموعة مستخدمة في مسار موافقات. أعد إسناد المسار قبل حذفها.');
+ const next=structuredClone(s);next.groups=(next.groups??[]).filter(g=>g.id!==id);
+ const m=next.manual;if(m){
+  m.access={settings:m.access.settings.filter(g=>g!==id),builder:m.access.builder.filter(g=>g!==id)};
+  if(m.elementAccess)delete m.elementAccess[id];
+  for(const advanced of [m.advanced,...(m.models??[]).map(model=>model.advanced)])if(advanced?.permissions)for(const key of Object.keys(advanced.permissions))advanced.permissions[key]=advanced.permissions[key].filter(g=>g!==id);
+ }
+ return next;
+}
 export function deleteUser(s:AppState,id:string):AppState{return {...s,users:s.users.filter(u=>u.id!==id),groups:(s.groups??[]).map(g=>({...g,memberIds:g.memberIds.filter(m=>m!==id)}))};}

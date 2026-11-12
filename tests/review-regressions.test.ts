@@ -31,3 +31,20 @@ test('failed browser writes never publish an unsaved state',()=>{
 test('browser state is persisted before success becomes visible',()=>{
  let stored='';persistBrowserState('workspace',{value:1},v=>{assert.deepEqual(JSON.parse(stored),v);},()=>({getItem:()=>stored,setItem:(_k,v)=>{stored=v;}}));
 });
+
+
+import {seed} from '../src/lib/domain.ts';
+import {upgrade,snapshotModel} from '../src/lib/manual.ts';
+import {deleteGroup,saveGroup} from '../src/lib/groups.ts';
+test('group create/edit/delete cleans permission references without converting deny-all to public access',()=>{
+ let s=snapshotModel(upgrade(seed()));const group={id:'review-group',name:'Review test',active:true,memberIds:[s.users[0].id]};
+ s=saveGroup(s,group);s=saveGroup(s,{...group,name:'Renamed test'});assert.equal(s.groups!.filter(g=>g.id===group.id).length,1);
+ s.manual!.elementAccess={[group.id]:[s.kpis[0].id]};s.manual!.advanced!.permissions={default:[group.id]};s.manual!.models![0].advanced!.permissions={default:[group.id]};
+ const result=deleteGroup(s,group.id);assert.ok(!result.groups!.some(g=>g.id===group.id));assert.ok(!Object.hasOwn(result.manual!.elementAccess!,group.id));
+ assert.deepEqual(result.manual!.advanced!.permissions.default,[]);assert.deepEqual(result.manual!.models![0].advanced!.permissions.default,[]);assert.ok(s.groups!.some(g=>g.id===group.id));
+});
+test('group deletion checks workflows in other strategy models',()=>{
+ let s=snapshotModel(upgrade(seed()));s=saveGroup(s,{id:'saved-model-group',name:'Saved model group',active:true,memberIds:[]});
+ const model=structuredClone(s.manual!.models![0]);model.id='other';model.configuration!.workflow={...s.manual!.workflow,tree:undefined,steps:[{...s.manual!.workflow.steps[0],id:'saved',groupId:'saved-model-group'}]};s.manual!.models!.push(model);
+ assert.throws(()=>deleteGroup(s,'saved-model-group'),/مسار موافقات/);
+});

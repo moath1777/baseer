@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {seed,type AppState} from '../src/lib/domain.ts';import {upgrade} from '../src/lib/manual.ts';
-import {ensureApprovalHub,approvalCommand,businessDue,tickApprovals,validateApprovalConfig,type ApprovalKind,type ApprovalActor} from '../src/lib/approval-hub.ts';
+import {seed,type AppState} from '../src/lib/domain.ts';import {upgrade,snapshotModel} from '../src/lib/manual.ts';
+import {ensureApprovalHub,approvalCommand,businessDue,tickApprovals,reportIndicators,approvalChangeTypes,validateApprovalConfig,type ApprovalKind,type ApprovalActor} from '../src/lib/approval-hub.ts';
 import {authorizeUpdate,visibleState} from '../server/authorization.ts';
 const start='2026-11-12T07:00:00.000Z';
 function fixture(){const s=ensureApprovalHub(upgrade(seed()));s.manual!.element.lock=false;const h=s.approvalHub!;for(const r of h.config.roles){s.users.push({id:r.id,name:r.name,email:r.id+'@test.local',group:'Members',role:'officer',approvalRoleId:r.id,active:true});}s.kpis[0].owner='مالك المؤشر';s.kpis[0].officer='سفير الأداء';return s;}
@@ -30,3 +30,44 @@ test('HTTP approval commands persist atomic decisions, reject stale replay and e
 });
 
 test('owner-role assignment receives lateness even when imported owner is an organizational name',()=>{let s=fixture();s.kpis[0].owner='Organizational unit';s=send(create(s));s=accept(s,'owner','accept',start);s=accept(s,'representative','accept',start);tickApprovals(s,'2026-11-16T07:00:00.000Z');const notice=s.approvalHub!.notices.find(n=>n.id.includes(':'))!;assert.deepEqual(new Set(notice.recipients),new Set(['representative','owner']));});
+
+
+test('report creation freezes selected accessible scope and allows distinct authors or scopes',()=>{
+ let s=fixture();const a={...actor('representative'),role:'admin'};const ids=s.kpis.slice(0,2).map(k=>k.id);
+ const startReport=(state:AppState,reportIds:string[],who=a)=>approvalCommand(state,{type:'start',kind:'report',period:'2026-Q4',payload:{note:'',reportIds}},who,start);
+ s=startReport(s,[ids[0]]);assert.deepEqual(s.approvalHub!.cases.at(-1)!.payload.reportIds,[ids[0]]);
+ assert.throws(()=>startReport(s,[ids[0]]),/مماثلة/);
+ s=startReport(s,[ids[1]]);assert.equal(s.approvalHub!.cases.length,2);
+ s.users.push({...s.users.find(u=>u.id==='representative')!,id:'representative-2'});
+ s=startReport(s,[ids[0]],{...a,userId:'representative-2'});assert.equal(s.approvalHub!.cases.length,3);
+ assert.throws(()=>startReport(s,[]),/غير متاحة/);assert.throws(()=>startReport(s,['missing']),/غير متاحة/);
+ assert.throws(()=>approvalCommand(s,{type:'start',kind:'report',period:'2026-Q5'},a,start),/فترة/);
+});
+
+test('report scope respects element permissions and rejects explicit unauthorized indicators',()=>{
+ const s=fixture(),a=actor('representative'),allowed=s.kpis[0].id,blocked=s.kpis[1].id;
+ s.groups!.push({id:'limited-report',name:'Limited',active:true,memberIds:[a.userId]});s.manual!.elementAccess={'limited-report':[allowed]};
+ assert.deepEqual(reportIndicators(s,a.userId,a.role),[allowed]);
+ const created=approvalCommand(s,{type:'start',kind:'report',period:'2026-Q4'},a,start);
+ assert.deepEqual(created.approvalHub!.cases.at(-1)!.payload.reportIds,[allowed]);
+ assert.throws(()=>approvalCommand(s,{type:'start',kind:'report',period:'2026-Q4',payload:{note:'',reportIds:[blocked]}},a,start),/غير متاحة/);
+});
+
+test('approval calendar and corrective plans reject nonexistent dates but accept leap day',()=>{
+ const s=fixture(),config=structuredClone(s.approvalHub!.config);
+ for(const due of ['2026-02-30','2026-13-01','2026-02-29']){
+  config.holidays=[due];assert.throws(()=>validateApprovalConfig(config,s),/تقويم/);
+  assert.throws(()=>send(create(s,'plan'),{note:'Plan',title:'Fix',owner:'Team',due}),/موعد/);
+ }
+ config.holidays=['2028-02-29'];assert.doesNotThrow(()=>validateApprovalConfig(config,s));
+ assert.doesNotThrow(()=>send(create(s,'plan'),{note:'Plan',title:'Fix',owner:'Team',due:'2028-02-29'}));
+});
+
+test('change fields use the indicator strategy model in both form choices and approval validation',()=>{
+ const s=snapshotModel(fixture()),m=s.manual!,base=m.models![0];
+ m.models!.push({...structuredClone(base),id:'custom-changes',configuration:{...structuredClone(base.configuration!),changeTypes:[{id:'rename-only',name:'Rename',english:'Rename',active:true,fields:['name']}]}});
+ m.strategies.find(v=>v.id===(s.kpis[0].strategyId??'STR-1'))!.modelId='custom-changes';
+ assert.deepEqual(approvalChangeTypes(s,s.kpis[0]).map(t=>t.id),['rename-only']);
+ assert.doesNotThrow(()=>send(create(s,'change'),{note:'Rename',changeType:'rename-only',patch:{name:'Updated'}}));
+ assert.throws(()=>send(create(s,'change'),{note:'Change',changeType:'target',patch:{target:120}}),/غير مسموحة/);
+});
