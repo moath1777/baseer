@@ -1,7 +1,12 @@
 import {activeStrategyGraph,allowedChildNodes,canBeRoot,validateStructureChanges} from './strategy-design.ts';
 import type {AppState,Objective} from './domain.ts';
+import {objectiveDependencies} from './dependencies.ts';
+import {isPlannerRoot} from './strategy-design.ts';
 export function objectiveAncestors(rows:Objective[],id:string){const result:string[]=[],seen=new Set<string>();let current=rows.find(o=>o.id===id);while(current&&!seen.has(current.id)){seen.add(current.id);result.push(current.id);current=rows.find(o=>o.id===current!.parentId);}return result;}
 export function plannerForest(rows:Objective[],matched:Set<string>){const visible=new Set<string>();for(const id of matched)for(const a of objectiveAncestors(rows,id))visible.add(a);const roots=rows.filter(o=>visible.has(o.id)&&(!o.parentId||!rows.some(p=>p.id===o.parentId)));const children=new Map<string,Objective[]>();for(const o of rows)if(visible.has(o.id)&&o.parentId){const list=children.get(o.parentId)??[];list.push(o);children.set(o.parentId,list);}return {visible,roots,children};}
+/** Search must also reveal source records classified as needing a parent. */
+export function plannerResultRoots(s:AppState,forest:ReturnType<typeof plannerForest>,searching:boolean){return forest.roots.filter(o=>searching||isPlannerRoot(s,o));}
+export function deletePlannerObjective(s:AppState,id:string){if(!s.objectives.some(o=>o.id===id))throw Error('العنصر غير موجود.');const refs=objectiveDependencies(s,id);if(refs.length)throw Error('العنصر مرتبط بـ '+refs.length+' عناصر. أعد ربط هذه العناصر قبل الحذف.');const next=structuredClone(s);next.objectives=next.objectives.filter(o=>o.id!==id);validateStructureChanges(s,next);return next;}
 export function validateObjectiveLink(rows:Objective[],o:Objective){
  if(!o.id||!o.name.trim())throw new Error('أدخل اسم العنصر.');if(o.weight!==undefined&&(!Number.isFinite(o.weight)||o.weight<=0))throw new Error('أدخل وزنًا أكبر من صفر.');const parent=rows.find(v=>v.id===o.parentId);
  if(o.type==='هدف استراتيجي'&&o.parentId)throw new Error('الهدف الاستراتيجي عنصر رئيسي. استخدم فائدة أو هدفًا تشغيليًا للعنصر التابع.');

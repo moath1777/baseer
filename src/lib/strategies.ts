@@ -1,14 +1,11 @@
 import {newStrategyDesign,activeStrategyGraph,designRecords,validateStructureChanges} from './strategy-design.ts';
 import type {AppState} from './domain.ts';
+import {strategyDependencies} from './dependencies.ts';
 export type Strategy=NonNullable<AppState['manual']>['strategies'][number];
 export const strategyNameKey=(name:string)=>name.normalize('NFKC').trim().replace(/\s+/gu,' ').toLocaleLowerCase('ar');
-export function strategyLinks(s:AppState,id:string){return {
- objectives:s.objectives.filter(o=>(o.strategyId??'STR-1')===id).length,
- indicators:s.kpis.filter(k=>(k.strategyId??'STR-1')===id).length,
- programs:s.programs.filter(p=>(p.strategyId??'STR-1')===id).length,
- elements:(s.manual?.elements??[]).filter(e=>(e.strategyId??'STR-1')===id).length,
- subStrategies:s.objectives.filter(o=>o.subStrategyId===id).length,
-};}
+export function strategyOptionLabel(s:AppState,id:string){const row=s.manual?.strategies.find(v=>v.id===id);if(!row)return 'استراتيجية غير موجودة · '+id;const duplicates=s.manual!.strategies.filter(v=>strategyNameKey(v.name)===strategyNameKey(row.name));if(duplicates.length<2)return row.name;const prefix=id.slice(0,8);return row.name+' · '+(duplicates.some(v=>v.id!==id&&v.id.startsWith(prefix))?id:prefix);}
+export function strategyLinks(s:AppState,id:string){const refs=strategyDependencies(s,id);return {objectives:refs.filter(v=>v.kind==='objective').length,indicators:refs.filter(v=>v.kind==='kpi').length,programs:refs.filter(v=>v.kind==='program').length,elements:refs.filter(v=>v.kind==='element').length,subStrategies:refs.filter(v=>v.kind==='subStrategy').length};}
+export function unlinkSubStrategy(s:AppState,strategyId:string,objectiveId:string){const row=s.objectives.find(o=>o.id===objectiveId&&o.subStrategyId===strategyId);if(!row)throw Error('رابط الاستراتيجية الفرعية غير موجود.');const next=structuredClone(s);next.objectives.find(o=>o.id===objectiveId)!.subStrategyId=undefined;return next;}
 export function strategyDeleteReason(s:AppState,id:string){
  if(!s.manual?.strategies.some(v=>v.id===id))return 'الاستراتيجية غير موجودة.';
  if(s.manual.strategies.length<=1)return 'يجب الإبقاء على استراتيجية واحدة على الأقل.';
