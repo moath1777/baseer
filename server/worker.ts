@@ -1,3 +1,4 @@
+import {ensureApprovalHub,approvalCommand,tickApprovals,type ApprovalCommand} from '../src/lib/approval-hub.ts';
 import {persistFiles,fileReferences,type Bucket} from './files.ts';
 import {seed,type AppState,type Audit} from '../src/lib/domain.ts';
 import {upgrade} from '../src/lib/manual.ts';
@@ -38,6 +39,26 @@ export default {async fetch(req:Request,env:Env):Promise<Response>{
    ]);
    if(!result[1].meta?.changes)return await fail(409,'تزامن تعديل أثناء نقل البيانات. أعد التحميل.','conflict');
    row={...row,state:serialized,revision:row.revision+1};state=next;context.revision=row.revision;p=principalFor(state,identity,email,row.owner)!;
+  }
+  ensureApprovalHub(state);
+  if((url.pathname==='/api/state'||url.pathname==='/api/approvals')&&req.method==='GET'){
+   const next=structuredClone(state);if(tickApprovals(next)){
+    const serialized=JSON.stringify(next);if(new TextEncoder().encode(serialized).length>1500000)return await fail(413,'مساحة سجل الموافقات ممتلئة.');
+    const event=makeAudit({...context,revision:row.revision+1},'update','tasks','workspace','approval-reminders','تجديد مهل المعاملات وإشعارات التأخير',[],'success',{notifications:next.approvalHub!.notices.length-state.approvalHub!.notices.length});
+    const result=await env.DB.batch([env.DB.prepare('UPDATE workspaces SET state=?,revision=revision+1 WHERE id=? AND revision=?').bind(serialized,'main',row.revision),insertAudit(env.DB,event,true)]);
+    if(!result[0].meta?.changes)return await fail(409,'تزامن تحديث؛ أعد المحاولة.','conflict');state=next;row.revision++;context.revision=row.revision;
+   }
+  }
+  if(url.pathname==='/api/approvals'){
+   if(req.method==='GET')return json({state:visibleState(state,p),revision:row.revision,principal:p});
+   if(req.method!=='POST')return await fail(405,'طريقة غير مدعومة.');const raw=await req.text();if(raw.length>1000000)return await fail(413,'المرفق أو الطلب كبير جدًا.');const body=JSON.parse(raw) as {revision:number;command:ApprovalCommand};
+   if(body.revision!==row.revision)return await fail(409,'تغيرت البيانات، حدّث الصفحة قبل إعادة الإجراء.','conflict');
+   const visibleFiles=fileReferences(visibleState(state,p));for(const ref of fileReferences(body.command))if(!visibleFiles.has(ref))return await fail(403,'المرفق غير متاح.','access_denied');
+   let next:AppState;try{next=approvalCommand(state,body.command,p);}catch(e){return await fail(400,e instanceof Error?e.message:'إجراء غير صالح.');}
+   next=await persistFiles(next,env.BUCKET) as AppState;const serialized=JSON.stringify(next);if(new TextEncoder().encode(serialized).length>1500000)return await fail(413,'بيانات المساحة تتجاوز الحد المتاح.');
+   const events=stateAudit(state,next,{...context,revision:row.revision+1});
+   const result=await env.DB.batch([env.DB.prepare('UPDATE workspaces SET state=?,revision=revision+1 WHERE id=? AND revision=?').bind(serialized,'main',row.revision),...events.map(e=>insertAudit(env.DB,e,true))]);
+   if(!result[0].meta?.changes)return await fail(409,'سبق مستخدم آخر إلى تنفيذ الإجراء. حدّث الصفحة.','conflict');return json({state:visibleState(next,p),revision:row.revision+1,principal:p});
   }
   if(url.pathname==='/api/import-backup'&&req.method==='GET'){
    if(!p.owner)return await fail(403,'النسخة السابقة متاحة لمالك المساحة فقط.','access_denied');
