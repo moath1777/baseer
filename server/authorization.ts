@@ -1,3 +1,4 @@
+import {validateObjectiveLink} from '../src/lib/planner-tree.ts';
 import {canReadCase} from '../src/lib/approval-hub.ts';
 import {moduleAccess,elementAccess} from '../src/lib/permissions.ts';
 import {type AppState,type Role,decide,measure} from '../src/lib/domain.ts';
@@ -12,6 +13,8 @@ const same=(a:unknown,b:unknown)=>canonical(a)===canonical(b);
 export function authorizeUpdate(previous:AppState,submitted:AppState,p:Principal):AppState{
  if(previous.approvalHub&&!same(submitted.approvalHub,visibleState(previous,p).approvalHub))throw new Error('تعديل مسارات الموافقات يجب أن يمر عبر إجراء مصرح على الخادم.');
  if(previous.approvalHub){if(submitted.requests.some(r=>!previous.requests.some(v=>v.id===r.id)))throw new Error('أرسل المعاملة عبر مسارات الاعتماد.');for(const k of submitted.kpis){const old=previous.kpis.find(v=>v.id===k.id);if(old&&!same(old.readings,k.readings)&&same(previous.requests,submitted.requests))throw new Error('اعتماد القراءات يتم عبر المرحلة النهائية فقط.');if(old&&(k.correctivePlans??[]).some(v=>!old.correctivePlans?.some(p=>p.id===v.id)))throw new Error('أرسل الخطة إلى مسار الاعتماد أولًا.');}}
+ for(const o of submitted.objectives){const old=previous.objectives.find(v=>v.id===o.id);if(!old||!same(old,o))validateObjectiveLink(submitted.objectives,o);}
+ for(const old of previous.objectives)if(!submitted.objectives.some(o=>o.id===old.id)&&(submitted.objectives.some(o=>o.parentId===old.id)||submitted.kpis.some(k=>k.objective===old.id)))throw new Error('أعد ربط العناصر والمؤشرات قبل حذف العنصر الرئيسي.');
  const owner=previous.users.find(u=>u.identity===(p.workspaceOwner??(p.owner?p.identity:'__none__')));if(owner&&!submitted.users.some(u=>u.id===owner.id&&u.identity===owner.identity&&u.email===owner.email&&u.active!==false))throw new Error('لا يمكن حذف أو تعطيل هوية مالك المساحة.');
  if(p.role==='admin'){if(p.owner&&owner&&!submitted.users.some(u=>u.id===owner.id&&u.identity===owner.identity&&u.email===owner.email))throw new Error('لا يمكن حذف أو تغيير هوية مالك المساحة.');if(new Set(submitted.users.map(u=>u.email.toLowerCase())).size!==submitted.users.length)throw new Error('البريد الإلكتروني مكرر.');return {...submitted,audit:previous.audit};}
  if(!same(submitted.workTasks,visibleState(previous,p).workTasks)||!same(submitted.cascadeUnits,previous.cascadeUnits)||!same(submitted.importManifest,previous.importManifest))throw new Error('تعديل بيانات الاستيراد يتطلب المشرف.');let next=structuredClone(previous);const baseline=visibleState(previous,p),oldRequests=new Map(previous.requests.map(r=>[r.id,r]));
