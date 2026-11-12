@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {seed} from '../src/lib/domain.ts';
 import {upgrade,withModel} from '../src/lib/manual.ts';
 import {saveStrategy,deleteStrategy,transferAndDeleteStrategy} from '../src/lib/strategies.ts';
-import {newStrategyDesign,activeStrategyGraph,saveDesignDraft,approveStrategyDesign,graphDataIssues,validateStructureChanges,validateDesignTransitions,designRecords} from '../src/lib/strategy-design.ts';
+import {canStartPlannerBranch,newStrategyDesign,activeStrategyGraph,saveDesignDraft,approveStrategyDesign,graphDataIssues,validateStructureChanges,validateDesignTransitions,designRecords} from '../src/lib/strategy-design.ts';
 import {authorizeUpdate,visibleState} from '../server/authorization.ts';
 import {importedWorkspace} from '../server/import-workspace.ts';
+import {savePlannerObjective} from '../src/lib/planner-tree.ts';
 import {validGraph} from '../src/lib/advanced.ts';
 const admin={identity:'owner',userId:'USR-03',name:'Admin',email:'admin@example.com',role:'admin' as const,owner:true};
 function fixture(){let s=upgrade(seed());for(const id of ['A','B'])s=saveStrategy(s,{id,name:'Strategy '+id,organization:'Organization',track:'استراتيجي'});return s;}
@@ -101,4 +102,11 @@ test('draft parent remapping remains inactive until approval and supports moving
  const after=approveStrategyDesign(s,'A','admin');assert.equal(after.kpis.find(k=>k.id==='K-A')!.objective,'root-A');assert.equal(s.kpis.find(k=>k.id==='K-A')!.objective,'benefit-A');assert.deepEqual(after.manual!.strategyDesigns!.A.parentBindings,{});assert.doesNotThrow(()=>authorizeUpdate(s,after,admin));
  const invalid=structuredClone(s);invalid.manual!.strategyDesigns!.A.parentBindings!['kpi:K-A']='missing';assert.throws(()=>approveStrategyDesign(invalid,'A','admin'),/ارتباطات/);
  s.manual!.strategyDesigns!.A.content.vision='Vision';s.manual!.strategyDesigns!.A.content.mission='Mission';g.edges.push({id:'vision-mission',from:'vision',to:'mission'});s=saveDesignDraft(s,'A',g);s.manual!.strategyDesigns!.A.parentBindings!['content:mission']='CONTENT-A-vision';const contentAfter=approveStrategyDesign(s,'A','admin');assert.equal(designRecords(contentAfter,'A').find(r=>r.key==='content:mission')!.parentId,'CONTENT-A-vision');assert.doesNotThrow(()=>authorizeUpdate(s,contentAfter,admin));
+});
+
+
+test('planner can create a strategic objective beneath a focus required by its approved drawing',()=>{
+ const s=populated(),g=activeStrategyGraph(s,'A')!;assert.equal(canStartPlannerBranch(g,'strategic'),true);assert.equal(canStartPlannerBranch(g,'benefit'),false);
+ const input={id:'new-root',name:'New strategic objective',strategyId:'A',nodeId:'strategic',type:'هدف استراتيجي',owner:'QA',pillar:'',modelParentId:'focus-A'};const after=savePlannerObjective(s,input,'root');assert.equal(after.objectives.find(o=>o.id==='new-root')!.modelParentId,'focus-A');assert.equal(after.objectives.find(o=>o.id==='new-root')!.parentId,undefined);
+ assert.throws(()=>savePlannerObjective(s,{...input,modelParentId:undefined},'root'),/رئيسي/);assert.doesNotThrow(()=>authorizeUpdate(s,after,admin));
 });

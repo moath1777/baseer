@@ -46,6 +46,8 @@ export function ensureStrategyDesigns(s:AppState){if(!s.manual)return s;const m=
 export function activeStrategyGraph(s:AppState,id?:string){return s.manual?.strategyDesigns?.[id??'STR-1']?.approved?.graph;}
 export function strategyNodes(s:AppState,id:string,kind?:ElementType){return (activeStrategyGraph(s,id)?.nodes??[]).filter(n=>!kind||n.type===kind);}
 export function canBeRoot(g:Graph,nodeId:string){const n=g.nodes.find(n=>n.id===nodeId);if(!n)return false;if(n.allowRoot)return true;return !g.edges.some(e=>e.to===nodeId);}
+/** An objective under a focus/descriptor remains a top-level row in the objective planner. */
+export function canStartPlannerBranch(g:Graph,nodeId:string){return canBeRoot(g,nodeId)||g.edges.some(e=>e.to===nodeId&&g.nodes.some(n=>n.id===e.from&&n.type!=='objective'));}
 export function allowedChildNodes(s:AppState,id:string,parentNodeId:string,kind?:ElementType){const g=activeStrategyGraph(s,id);return (g?.nodes??[]).filter(n=>(!kind||n.type===kind)&&g?.edges.some(e=>e.from===parentNodeId&&e.to===n.id));}
 export function recordParents(s:AppState,id:string,nodeId:string,exclude?:string){const g=activeStrategyGraph(s,id);return designRecords(s,id).filter(r=>r.id!==exclude&&g?.edges.some(e=>e.from===r.nodeId&&e.to===nodeId));}
 export function graphDataIssues(s:AppState,id:string,graph:Graph,bindings:Record<string,string>={},parentBindings:Record<string,string>={}){
