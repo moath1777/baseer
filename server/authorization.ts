@@ -1,4 +1,4 @@
-import {validateUserPermissions} from '../src/lib/user-roles.ts';
+import {validateUserPermissions,userPermission,ADMIN_PERMISSION} from '../src/lib/user-roles.ts';
 import {ensureApprovalHub} from '../src/lib/approval-hub.ts';
 import {validateObjectiveLink} from '../src/lib/planner-tree.ts';
 import {canReadCase} from '../src/lib/approval-hub.ts';
@@ -6,7 +6,7 @@ import {moduleAccess,elementAccess} from '../src/lib/permissions.ts';
 import {type AppState,type Role,decide,measure} from '../src/lib/domain.ts';
 import {canAct,decideWorkflow,isWindowOpen,trackingPeriods,evaluateFormula,withModel} from '../src/lib/manual.ts';
 export type Principal={identity:string;userId:string;name:string;email:string;role:Role;owner:boolean;workspaceOwner?:string};
-export function principalFor(s:AppState,identity:string,email:string,owner:string):Principal|null{const user=s.users.find(u=>u.identity===identity)||s.users.find(u=>u.email.toLowerCase()===email.toLowerCase());if(!user||identity!==owner&&user.active===false)return null;const groups=s.groups?.filter(g=>g.active&&g.memberIds.includes(user.id))??[];return {identity,userId:user.id,name:user.name,email,role:identity===owner||groups.some(g=>g.name==='Admin')?'admin':user.role??(s.kpis.some(k=>k.owner===user.name)?'owner':'officer'),owner:identity===owner,workspaceOwner:owner};}
+export function principalFor(s:AppState,identity:string,email:string,owner:string):Principal|null{const user=s.users.find(u=>u.identity===identity)||s.users.find(u=>u.email.toLowerCase()===email.toLowerCase());if(!user||identity!==owner&&user.active===false)return null;return {identity,userId:user.id,name:user.name,email,role:identity===owner||userPermission(s,user)===ADMIN_PERMISSION?'admin':user.approvalRoleId?(user.approvalRoleId==='owner'?'owner':'officer'):user.role??(s.kpis.some(k=>k.owner===user.name)?'owner':'officer'),owner:identity===owner,workspaceOwner:owner};}
 export function hasModule(s:AppState,p:Principal,unit:'builder'|'settings'){return moduleAccess(s,p.userId,p.role,unit);}
 export function canSee(s:AppState,p:Principal,kpiId:string){return elementAccess(s,p.userId,p.role,kpiId);}
 export function visibleState(s:AppState,p:Principal):AppState{if(p.role==='admin'||hasModule(s,p,'builder'))return s;const visible=new Set(s.kpis.filter(k=>canSee(s,p,k.id)).map(k=>k.id));return {...s,approvalHub:s.approvalHub?{...s.approvalHub,cases:s.approvalHub.cases.filter(c=>canReadCase(c,p.userId,p.role)),notices:s.approvalHub.notices.filter(n=>n.recipients.includes(p.userId))}:undefined,workTasks:(s.workTasks??[]).filter(t=>t.owner===p.name||t.lead===p.name||t.support===p.name),kpis:s.kpis.filter(k=>visible.has(k.id)),requests:s.requests.filter(r=>visible.has(r.kpiId)||r.authorId===p.userId),audit:hasModule(s,p,'settings')?s.audit:s.audit.filter(a=>a.actor===p.name),users:hasModule(s,p,'settings')?s.users:s.users.map(u=>({...u,email:u.id===p.userId?u.email:''}))};}

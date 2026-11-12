@@ -1,3 +1,4 @@
+import {userPermission} from '../src/lib/user-roles.ts';
 import {ensureApprovalHub,approvalCommand,tickApprovals,type ApprovalCommand} from '../src/lib/approval-hub.ts';
 import {persistFiles,fileReferences,type Bucket} from './files.ts';
 import {seed,type AppState,type Audit} from '../src/lib/domain.ts';
@@ -26,7 +27,7 @@ export default {async fetch(req:Request,env:Env):Promise<Response>{
   if(!row){const s=importedWorkspace();s.users=[];s.groups?.forEach(g=>g.memberIds=[]);s.audit=[];const ownerId=crypto.randomUUID();let name=req.headers.get('oai-authenticated-user-full-name')??email.split('@')[0];if(req.headers.get('oai-authenticated-user-full-name-encoding')==='percent-encoded-utf-8'){try{name=decodeURIComponent(name);}catch{}}s.users.push({id:ownerId,name:name.slice(0,120),email,identity,role:'admin',group:'Admin'});s.groups!.find(g=>g.name==='Admin')!.memberIds.push(ownerId);const init=await env.DB.prepare('INSERT OR IGNORE INTO workspaces (id,owner,state,revision) VALUES (?,?,?,1)').bind('main',identity,JSON.stringify(s)).run();initialized=!!init.meta?.changes;row=await env.DB.prepare('SELECT * FROM workspaces WHERE id = ?').bind('main').first();}
   if(!row)return await fail(503,'تعذر تهيئة مساحة العمل');
   let state=upgrade(JSON.parse(row.state));let p=principalFor(state,identity,email,row.owner);if(!p){context.actorRole='unregistered';return await fail(403,'حسابك غير مضاف أو غير نشط في المساحة.','access_denied');}
-  context={...context,actor:p.name,actorId:p.userId,actorEmail:p.email,actorRole:p.role,revision:row.revision};
+  context={...context,actor:p.name,actorId:p.userId,actorEmail:p.email,actorRole:userPermission(state,state.users.find(u=>u.id===p!.userId)!)||p.role,revision:row.revision};
   if(p.owner&&url.pathname==='/api/state'&&req.method==='GET'&&state.importManifest?.id!==IMPORT_ID&&!await env.DB.prepare('SELECT id FROM workspace_snapshots WHERE id=?').bind(IMPORT_ID+'-after').first()){
    const next=importedWorkspace(state),serialized=JSON.stringify(next),at=new Date().toISOString(),beforeId=IMPORT_ID+'-before',afterId=IMPORT_ID+'-after';
    validateState(next);if(new TextEncoder().encode(serialized).length>1500000)return await fail(413,'حجم البيانات المستوردة يتجاوز حد المساحة.');
