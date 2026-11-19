@@ -45,11 +45,18 @@ export function ensureStrategyDesigns(s:AppState){if(!s.manual)return s;const m=
 }
 export function activeStrategyGraph(s:AppState,id?:string){return s.manual?.strategyDesigns?.[id??'STR-1']?.approved?.graph;}
 export function strategyNodes(s:AppState,id:string,kind?:ElementType){return (activeStrategyGraph(s,id)?.nodes??[]).filter(n=>!kind||n.type===kind);}
-export function canBeRoot(g:Graph,nodeId:string){const n=g.nodes.find(n=>n.id===nodeId);if(!n)return false;if(n.allowRoot)return true;return !g.edges.some(e=>e.to===nodeId);}
+export function canBeRoot(g:Graph,nodeId:string){const n=g.nodes.find(n=>n.id===nodeId);if(!n)return false;const incoming=g.edges.filter(e=>e.to===nodeId);if(n.allowRoot&&!incoming.some(e=>e.optional===false))return true;return !incoming.length||incoming.every(e=>e.optional===true);}
 /** An objective under a focus/descriptor remains a top-level row in the objective planner. */
 export function canStartPlannerBranch(g:Graph,nodeId:string){return canBeRoot(g,nodeId)||g.edges.some(e=>e.to===nodeId&&g.nodes.some(n=>n.id===e.from&&n.type!=='objective'));}
 export function allowedChildNodes(s:AppState,id:string,parentNodeId:string,kind?:ElementType){const g=activeStrategyGraph(s,id);return (g?.nodes??[]).filter(n=>(!kind||n.type===kind)&&g?.edges.some(e=>e.from===parentNodeId&&e.to===n.id));}
-export function recordParents(s:AppState,id:string,nodeId:string,exclude?:string){const g=activeStrategyGraph(s,id);return designRecords(s,id).filter(r=>r.id!==exclude&&g?.edges.some(e=>e.from===r.nodeId&&e.to===nodeId));}
+export function recordParents(s:AppState,id:string,nodeId:string,exclude?:string){const g=activeStrategyGraph(s,id),records=designRecords(s,id);
+ return records.filter(parent=>{
+  const edge=g?.edges.find(e=>e.from===parent.nodeId&&e.to===nodeId);
+  if(parent.id===exclude||!edge)return false;
+  if(edge.multiple!==false)return true;
+  const parts=new Set<string>((parent.kind==='kpi'?parent.row.children??[]:[]).map((p:{id:string})=>p.id));
+  return !records.some(child=>child.id!==exclude&&child.nodeId===nodeId&&(child.parentId===parent.id||parts.has(child.id)));
+ });}
 export function graphDataIssues(s:AppState,id:string,graph:Graph,bindings:Record<string,string>={},parentBindings:Record<string,string>={}){
  const refs=designRecords(s,id).map(r=>{const nodeId=bindings[r.key]??r.nodeId,n=graph.nodes.find(n=>n.id===nodeId);return {...r,nodeId,parentId:Object.hasOwn(parentBindings,r.key)?parentBindings[r.key]||undefined:r.parentId,row:bindings[r.key]&&r.kind==='objective'?{...r.row,type:n?.objectiveKind??r.row.type}:r.row};}),issues:{key:string;name:string;message:string}[]=[];
  for(const r of refs){const n=graph.nodes.find(n=>n.id===r.nodeId);if(!n||n.type!==r.kind){issues.push({key:r.key,name:r.name,message:'اختر مستوى موجودًا من النوع الصحيح في الرسم.'});continue;}
@@ -58,6 +65,25 @@ export function graphDataIssues(s:AppState,id:string,graph:Graph,bindings:Record
   else if(!canBeRoot(graph,n.id))issues.push({key:r.key,name:r.name,message:'هذا المستوى يحتاج عنصرًا رئيسيًا حسب الرسم.'});
   if(r.kind==='kpi')for(const child of r.row.children??[]){const target=refs.find(v=>v.kind==='kpi'&&v.id===child.id);if(!target||!graph.edges.some(e=>e.from===n.id&&e.to===target.nodeId))issues.push({key:r.key,name:r.name,message:'ربط المؤشرات المركبة لا يطابق علاقة مسموحة بين مستويات المؤشرات في الرسم.'});}
   if(n.multiple===false&&refs.filter(v=>v.nodeId===n.id).length>1)issues.push({key:r.key,name:r.name,message:'المستوى لا يسمح بأكثر من عنصر واحد.'});
+ }
+ // Apply per-parent limits to both tree records and composite indicators.
+ for(const edge of graph.edges){
+  if(edge.multiple!==false&&edge.weighted===undefined)continue;
+  for(const parent of refs.filter(r=>r.nodeId===edge.from)){
+   const children=refs.filter(r=>r.parentId===parent.id&&r.nodeId===edge.to);
+   const parts=(parent.kind==='kpi'?parent.row.children??[]:[]) as {id:string;weight:number}[];
+   const linked=parts.filter(part=>refs.some(r=>r.kind==='kpi'&&r.id===part.id&&r.nodeId===edge.to));
+   if(edge.multiple===false&&new Set([...children.map(r=>r.id),...linked.map(c=>c.id)]).size>1){
+    for(const r of [parent,...children])issues.push({key:r.key,name:r.name,message:'العلاقة تسمح بعنصر تابع واحد فقط من هذا المستوى لكل عنصر رئيسي.'});
+   }
+   const checkWeight=(r:DesignRecord,value:unknown)=>{
+    if(value===undefined)return;
+    if(edge.weighted===false&&value!==1||edge.weighted===true&&(typeof value!=='number'||!Number.isFinite(value)||value<=0))
+     issues.push({key:r.key,name:r.name,message:'راجع الوزن في هذه العلاقة. الوزن المحايد هو 1 عند تعطيل الأوزان.'});
+   };
+   for(const child of children)checkWeight(child,child.row.weight);
+   for(const part of linked)checkWeight(parent,part.weight);
+  }
  }
  return issues;
 }
@@ -83,10 +109,10 @@ export function validateDesignTransitions(previous:AppState,next:AppState,actorI
 }
 /** Enforce drawings on structural writes. Measurement and comments remain unaffected. */
 export function validateStructureChanges(previous:AppState,next:AppState){
- for(const strategy of next.manual?.strategies??[]){const graph=activeStrategyGraph(next,strategy.id),before=designRecords(previous,strategy.id),after=designRecords(next,strategy.id),changed=after.filter(r=>{const old=before.find(v=>v.key===r.key);return !old||stable([old.nodeId,old.parentId,old.kind,old.row.type,old.row.children?.map((c:{id:string})=>c.id)])!==stable([r.nodeId,r.parentId,r.kind,r.row.type,r.row.children?.map((c:{id:string})=>c.id)]);}),deleted=before.filter(r=>!after.some(v=>v.key===r.key));if(!changed.length&&!deleted.length)continue;
+ for(const strategy of next.manual?.strategies??[]){const graph=activeStrategyGraph(next,strategy.id),before=designRecords(previous,strategy.id),after=designRecords(next,strategy.id),changed=after.filter(r=>{const old=before.find(v=>v.key===r.key);return !old||stable([old.nodeId,old.parentId,old.kind,old.row.type,old.row.weight,old.row.children])!==stable([r.nodeId,r.parentId,r.kind,r.row.type,r.row.weight,r.row.children]);}),deleted=before.filter(r=>!after.some(v=>v.key===r.key));if(!changed.length&&!deleted.length)continue;
   if(!graph)throw Error('اعتمد رسم الاستراتيجية قبل إضافة عناصرها أو تغيير ارتباطاتها.');const changedIds=new Set([...changed,...deleted].map(r=>r.id));const issues=graphDataIssues(next,strategy.id,graph).filter(i=>changed.some(r=>r.key===i.key)||after.some(r=>!!r.parentId&&changedIds.has(r.parentId)&&i.key===r.key)||after.some(r=>r.kind==='kpi'&&(r.row.children??[]).some((c:{id:string})=>changedIds.has(c.id))&&i.key===r.key));if(issues.length)throw Error(issues[0].name+': '+issues[0].message);
   for(const r of changed)if(!before.some(v=>v.key===r.key)&&graph.nodes.find(n=>n.id===r.nodeId)?.integrated)throw Error('المستوى المحدد مصدر متكامل؛ الإضافة اليدوية غير متاحة له.');
  }
 }
 
-export function isPlannerRoot(s:AppState,o:Objective){if(o.parentId)return false;if(o.modelParentId)return true;if(!['فائدة','هدف تشغيلي'].includes(o.type??''))return true;const d=s.manual?.strategyDesigns?.[o.strategyId??'STR-1'];return d?.approved?.origin==='admin'&&!!d.approved.graph.nodes.find(n=>n.id===o.nodeId)?.allowRoot;}
+export function isPlannerRoot(s:AppState,o:Objective){if(o.parentId)return false;if(o.modelParentId)return true;if(!['فائدة','هدف تشغيلي'].includes(o.type??''))return true;const d=s.manual?.strategyDesigns?.[o.strategyId??'STR-1'];return d?.approved?.origin==='admin'&&canBeRoot(d.approved.graph,o.nodeId??'');}

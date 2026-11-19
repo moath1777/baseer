@@ -7,6 +7,8 @@ import {canStartPlannerBranch,newStrategyDesign,activeStrategyGraph,saveDesignDr
 import {authorizeUpdate,visibleState} from '../server/authorization.ts';
 import {importedWorkspace} from '../server/import-workspace.ts';
 import {savePlannerObjective} from '../src/lib/planner-tree.ts';
+import {validCard,fieldText} from '../src/lib/card-layout.ts';
+import {canBeRoot,recordParents} from '../src/lib/strategy-design.ts';
 import {validGraph} from '../src/lib/advanced.ts';
 const admin={identity:'owner',userId:'USR-03',name:'Admin',email:'admin@example.com',role:'admin' as const,owner:true};
 function fixture(){let s=upgrade(seed());for(const id of ['A','B'])s=saveStrategy(s,{id,name:'Strategy '+id,organization:'Organization',track:'استراتيجي'});return s;}
@@ -109,4 +111,40 @@ test('planner can create a strategic objective beneath a focus required by its a
  const s=populated(),g=activeStrategyGraph(s,'A')!;assert.equal(canStartPlannerBranch(g,'strategic'),true);assert.equal(canStartPlannerBranch(g,'benefit'),false);
  const input={id:'new-root',name:'New strategic objective',strategyId:'A',nodeId:'strategic',type:'هدف استراتيجي',owner:'QA',pillar:'',modelParentId:'focus-A'};const after=savePlannerObjective(s,input,'root');assert.equal(after.objectives.find(o=>o.id==='new-root')!.modelParentId,'focus-A');assert.equal(after.objectives.find(o=>o.id==='new-root')!.parentId,undefined);
  assert.throws(()=>savePlannerObjective(s,{...input,modelParentId:undefined},'root'),/رئيسي/);assert.doesNotThrow(()=>authorizeUpdate(s,after,admin));
+});
+
+test('publication applies each strategy’s own layout, optional parent, cardinality and weight rules',()=>{
+ let state=populated();
+ const draftA=structuredClone(activeStrategyGraph(state,'A')!);
+ const benefit=draftA.nodes.find(n=>n.id==='benefit')!;
+ benefit.card={title:['owner'],body:['parent','name']};
+ Object.assign(draftA.edges.find(e=>e.from==='strategic'&&e.to==='benefit')!,{multiple:false,weighted:false,optional:true});
+ const draftB=structuredClone(state.manual!.strategyDesigns!.B.draft);
+ draftB.nodes.find(n=>n.id==='benefit')!.card={title:['name'],body:['weight']};
+ state=approveStrategyDesign(saveDesignDraft(state,'B',draftB),'B','admin');
+ state=saveDesignDraft(state,'A',draftA);
+ assert.equal(activeStrategyGraph(state,'A')!.nodes.find(n=>n.id==='benefit')!.card,undefined);
+ assert.equal(canBeRoot(activeStrategyGraph(state,'A')!,'benefit'),false);
+ state=approveStrategyDesign(state,'A','admin');
+ const graphA=activeStrategyGraph(state,'A')!,graphB=activeStrategyGraph(state,'B')!;
+ assert.deepEqual(graphA.nodes.find(n=>n.id==='benefit')!.card,benefit.card);
+ assert.deepEqual(graphB.nodes.find(n=>n.id==='benefit')!.card,{title:['name'],body:['weight']});
+ assert.ok(canBeRoot(graphA,'benefit'));assert.equal(canBeRoot(graphB,'benefit'),false);
+ assert.ok(!recordParents(state,'A','benefit').some(p=>p.id==='root-A'));
+ assert.ok(recordParents(state,'A','benefit','benefit-A').some(p=>p.id==='root-A'));
+ const child=state.objectives.find(o=>o.id==='benefit-A')!;
+ assert.throws(()=>savePlannerObjective(state,{...child,id:'extra'},'child','root-A'),/تابع واحد/);
+ assert.throws(()=>savePlannerObjective(state,{...child,weight:2},'edit'),/الوزن/);
+ assert.doesNotThrow(()=>savePlannerObjective(state,{...child,weight:1},'edit'));
+ assert.doesNotThrow(()=>savePlannerObjective(state,{...child,parentId:undefined,id:'free'},'level'));
+});
+
+test('per-level cards reject unsupported/duplicate fields, keep zero and render custom values safely',()=>{
+ assert.equal(validCard('objective',{title:['name'],body:['name']}),false);
+ assert.equal(validCard('objective',{title:[],body:['owner']}),false);
+ assert.equal(validCard('objective',{title:['name'],body:['frequency']}),false);
+ assert.equal(fieldText('baseline',{baseline:0}),'0');
+ assert.equal(fieldText('parent',{},'المحور'),'المحور');
+ const fields=[{id:'x',visible:true,name:'الدليل',type:'مرفقات'}];
+ assert.equal(fieldText('custom:x',{values:{x:'[{"name":"proof.pdf","data":"private-content"}]'}},undefined,fields),'proof.pdf');
 });
