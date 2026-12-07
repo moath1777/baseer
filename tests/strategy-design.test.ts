@@ -56,7 +56,7 @@ test('server verifies approval version, graph equality, mappings and authoritati
 test('migration isolates existing strategies and preserves imported counts, readings and unspecified parent relationships',()=>{
  const source=importedWorkspace(),dataBefore=JSON.parse(JSON.stringify({kpis:source.kpis.map(({nodeId,...k})=>k),objectives:source.objectives.map(({nodeId,...o})=>o),programs:source.programs}));const s=upgrade(source);
  assert.equal(s.kpis.length,357);assert.equal(s.objectives.length,136);assert.equal(s.objectives.filter(o=>!o.parentId&&['فائدة','هدف تشغيلي'].includes(o.type??'')).length,17);
- for(const st of s.manual!.strategies){const d=s.manual!.strategyDesigns![st.id];assert.equal(d.approved!.origin,'legacy');assert.equal(validGraph(d.draft),null);assert.equal(graphDataIssues(s,st.id,d.draft).length,0);assert.ok(designRecords(s,st.id).every(r=>r.nodeId));}
+ for(const st of s.manual!.strategies){const d=s.manual!.strategyDesigns![st.id];assert.equal(d.approved!.origin,'legacy');assert.equal(validGraph(d.draft),null);assert.equal(graphDataIssues(s,st.id,d.draft,d.bindings).length,0);assert.equal(graphDataIssues(s,st.id,d.approved!.graph).length,0);assert.ok(designRecords(s,st.id).every(r=>r.nodeId));}
  assert.deepEqual(JSON.parse(JSON.stringify({kpis:s.kpis.map(({nodeId,...k})=>k),objectives:s.objectives.map(({nodeId,...o})=>o),programs:s.programs})),dataBefore);
 });
 
@@ -82,14 +82,16 @@ test('transfer fails atomically for a draft or incompatible target and cannot di
 
 test('focus and descriptor relationships are real runtime links and cannot be removed while used',()=>{
  const s=populated(),broken=structuredClone(s);broken.objectives.find(o=>o.id==='root-A')!.modelParentId=undefined;assert.throws(()=>validateStructureChanges(s,broken),/رئيسي/);
- s.manual!.strategyDesigns!.A.content.vision='Our vision';let g=structuredClone(s.manual!.strategyDesigns!.A.draft);g.nodes=g.nodes.filter(n=>n.id!=='vision');assert.ok(graphDataIssues(s,'A',g).some(i=>i.key==='content:vision'));
- const duplicate=structuredClone(s);duplicate.manual!.elements!.push({id:'second-vision',name:'Duplicate vision',strategyId:'A',nodeId:'vision',english:'',description:'',owner:'',sector:'',values:{},files:[]});assert.ok(graphDataIssues(duplicate,'A',s.manual!.strategyDesigns!.A.draft).some(i=>i.message.includes('واحد')));
+ s.manual!.strategyDesigns!.A.content.vision='Our vision';let g=structuredClone(s.manual!.strategyDesigns!.A.draft);g.nodes=g.nodes.filter(n=>n.id!=='vision');// Vision, mission and values are fixed statements: removing their level never blocks approval.
+ assert.ok(!graphDataIssues(s,'A',g).some(i=>i.key.startsWith('content:')));assert.ok(!designRecords(s,'A').some(r=>r.key.startsWith('content:')));
+ const duplicate=structuredClone(s);duplicate.manual!.elements!.push({id:'second-vision',name:'Duplicate vision',strategyId:'A',nodeId:'vision',english:'',description:'',owner:'',sector:'',values:{},files:[]});duplicate.manual!.elements!.push({id:'third-vision',name:'Another vision',strategyId:'A',nodeId:'vision',english:'',description:'',owner:'',sector:'',values:{},files:[]});assert.ok(graphDataIssues(duplicate,'A',s.manual!.strategyDesigns!.A.draft).some(i=>i.message.includes('واحد')));
 });
 
 
 test('deleting model parents or descriptor records cannot strand objectives or model elements',()=>{
  const s=populated(),missingFocus=structuredClone(s);missingFocus.manual!.elements=missingFocus.manual!.elements!.filter(e=>e.id!=='focus-A');assert.throws(()=>validateStructureChanges(s,missingFocus),/علاقة مسموحة/);
- s.manual!.strategyDesigns!.A.content.vision='Vision A';s.manual!.elements!.push({id:'custom-child',name:'Derived element',strategyId:'A',nodeId:'focus',parentId:'CONTENT-A-vision',english:'',description:'',owner:'',sector:'',values:{},files:[]});const graph=s.manual!.strategyDesigns!.A.approved!.graph;graph.edges.push({id:'vision-focus',from:'vision',to:'focus'});const removed=structuredClone(s);removed.manual!.strategyDesigns!.A.content.vision='';assert.throws(()=>validateStructureChanges(s,removed),/علاقة مسموحة/);
+ s.manual!.strategyDesigns!.A.content.vision='Vision A';s.manual!.elements!.push({id:'custom-child',name:'Derived element',strategyId:'A',nodeId:'focus',parentId:'CONTENT-A-vision',english:'',description:'',owner:'',sector:'',values:{},files:[]});const graph=s.manual!.strategyDesigns!.A.approved!.graph;graph.edges.push({id:'vision-focus',from:'vision',to:'focus'});// A legacy link to a fixed statement is kept but no longer enforced, and the vision edge no longer forces a parent.
+ const removed=structuredClone(s);removed.manual!.strategyDesigns!.A.content.vision='';assert.doesNotThrow(()=>validateStructureChanges(s,removed));assert.ok(!graphDataIssues(s,'A',graph).some(i=>i.key==='element:custom-child'));
 });
 
 
@@ -103,7 +105,7 @@ test('draft parent remapping remains inactive until approval and supports moving
  assert.equal(s.kpis.find(k=>k.id==='K-A')!.objective,'benefit-A');assert.equal(graphDataIssues(s,'A',g,s.manual!.strategyDesigns!.A.bindings,s.manual!.strategyDesigns!.A.parentBindings).length,0);
  const after=approveStrategyDesign(s,'A','admin');assert.equal(after.kpis.find(k=>k.id==='K-A')!.objective,'root-A');assert.equal(s.kpis.find(k=>k.id==='K-A')!.objective,'benefit-A');assert.deepEqual(after.manual!.strategyDesigns!.A.parentBindings,{});assert.doesNotThrow(()=>authorizeUpdate(s,after,admin));
  const invalid=structuredClone(s);invalid.manual!.strategyDesigns!.A.parentBindings!['kpi:K-A']='missing';assert.throws(()=>approveStrategyDesign(invalid,'A','admin'),/ارتباطات/);
- s.manual!.strategyDesigns!.A.content.vision='Vision';s.manual!.strategyDesigns!.A.content.mission='Mission';g.edges.push({id:'vision-mission',from:'vision',to:'mission'});s=saveDesignDraft(s,'A',g);s.manual!.strategyDesigns!.A.parentBindings!['content:mission']='CONTENT-A-vision';const contentAfter=approveStrategyDesign(s,'A','admin');assert.equal(designRecords(contentAfter,'A').find(r=>r.key==='content:mission')!.parentId,'CONTENT-A-vision');assert.doesNotThrow(()=>authorizeUpdate(s,contentAfter,admin));
+ s.manual!.strategyDesigns!.A.content.vision='Vision';s.manual!.strategyDesigns!.A.content.mission='Mission';const contentAfter=approveStrategyDesign(s,'A','admin');assert.equal(contentAfter.manual!.strategyDesigns!.A.content.mission,'Mission');const edited=structuredClone(contentAfter);edited.manual!.strategyDesigns!.A.content={vision:'New vision',mission:'Mission',values:['Integrity']};assert.doesNotThrow(()=>authorizeUpdate(contentAfter,edited,admin));
 });
 
 

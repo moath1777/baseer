@@ -1,7 +1,8 @@
 import type {AppState,Objective} from './domain.ts';
-import {validGraph,type Graph,type ElementType} from './advanced.ts';
+import {validGraph,isConstantType,type Graph,type ElementType} from './advanced.ts';
+import {missingInputs,customFieldsFor} from './input-rules.ts';
 
-export type StrategyDesign={legacyBackup?:Graph;draft:Graph;bindings:Record<string,string>;parentBindings?:Record<string,string>;approved?:{graph:Graph;version:number;at:string;by:string;origin:'legacy'|'admin'};contentNodes?:Record<string,string>;contentParents?:Record<string,string>;content:{vision:string;mission:string;values:string[]}};
+export type StrategyDesign={legacyBackup?:Graph;/** Set once the professional structure for imported data has been proposed (see strategy-blueprints). */blueprint?:string;draft:Graph;bindings:Record<string,string>;parentBindings?:Record<string,string>;approved?:{graph:Graph;version:number;at:string;by:string;origin:'legacy'|'admin'};contentNodes?:Record<string,string>;contentParents?:Record<string,string>;content:{vision:string;mission:string;values:string[]}};
 export type DesignRecord={key:string;id:string;name:string;kind:ElementType;nodeId?:string;parentId?:string;row:any};
 export function defaultStrategyGraph():Graph{
  const nodes:Graph['nodes']=[
@@ -23,8 +24,8 @@ export function designRecords(s:AppState,strategyId:string):DesignRecord[]{const
  ...s.kpis.filter(k=>(k.strategyId??'STR-1')===strategyId).map(k=>({key:'kpi:'+k.id,id:k.id,name:k.name,kind:'kpi' as const,nodeId:k.nodeId,parentId:k.objective||k.modelParentId||undefined,row:k})),
  ...s.programs.filter(p=>(p.strategyId??'STR-1')===strategyId).map(p=>({key:'program:'+p.id,id:p.id,name:p.name,kind:'initiative' as const,nodeId:p.nodeId,parentId:p.parentId,row:p})),
  ...(s.manual?.elements??[]).filter(e=>e.strategyId===strategyId).map(e=>({key:'element:'+e.id,id:e.id,name:e.name,kind:(s.manual?.strategyDesigns?.[strategyId]?.approved?.graph.nodes.find(n=>n.id===e.nodeId)?.type??s.manual?.advanced?.graph.nodes.find(n=>n.id===e.nodeId)?.type??'custom') as ElementType,nodeId:e.nodeId,parentId:e.parentId,row:e})),
- ];const d=s.manual?.strategyDesigns?.[strategyId],active=d?.approved;
- for(const kind of ['vision','mission','values'] as const){const value=d?.content[kind];if(value&&(Array.isArray(value)?value.length:String(value).trim()))rows.push({key:'content:'+kind,id:'CONTENT-'+strategyId+'-'+kind,name:{vision:'الرؤية',mission:'الرسالة',values:'القيم'}[kind],kind,nodeId:d?.contentNodes?.[kind]??active?.graph.nodes.find(n=>n.type===kind)?.id,parentId:d?.contentParents?.[kind]||undefined,row:{value}});}
+ ];const active=s.manual?.strategyDesigns?.[strategyId]?.approved;
+ // Vision, mission and values are fixed statements (StrategyDesign.content), not records bound to drawing levels.
 return rows.map(r=>active?.origin==='legacy'&&!r.nodeId?{...r,nodeId:inferredNode(active.graph,r)?.id}:r);}
 export function newStrategyDesign():StrategyDesign{return {draft:defaultStrategyGraph(),bindings:{},content:{vision:'',mission:'',values:[]}};}
 function inferredNode(g:Graph,r:DesignRecord){return g.nodes.find(n=>n.id===r.nodeId&&n.type===r.kind)??(r.kind==='objective'?g.nodes.find(n=>n.type==='objective'&&(n.objectiveKind??'هدف استراتيجي')===(r.row.type??'هدف استراتيجي')):undefined)??g.nodes.find(n=>n.type===r.kind);}
@@ -45,7 +46,7 @@ export function ensureStrategyDesigns(s:AppState){if(!s.manual)return s;const m=
 }
 export function activeStrategyGraph(s:AppState,id?:string){return s.manual?.strategyDesigns?.[id??'STR-1']?.approved?.graph;}
 export function strategyNodes(s:AppState,id:string,kind?:ElementType){return (activeStrategyGraph(s,id)?.nodes??[]).filter(n=>!kind||n.type===kind);}
-export function canBeRoot(g:Graph,nodeId:string){const n=g.nodes.find(n=>n.id===nodeId);if(!n)return false;const incoming=g.edges.filter(e=>e.to===nodeId);if(n.allowRoot&&!incoming.some(e=>e.optional===false))return true;return !incoming.length||incoming.every(e=>e.optional===true);}
+export function canBeRoot(g:Graph,nodeId:string){const n=g.nodes.find(n=>n.id===nodeId);if(!n)return false;const incoming=g.edges.filter(e=>e.to===nodeId&&!isConstantType(g.nodes.find(v=>v.id===e.from)?.type??''));if(n.allowRoot&&!incoming.some(e=>e.optional===false))return true;return !incoming.length||incoming.every(e=>e.optional===true);}
 /** An objective under a focus/descriptor remains a top-level row in the objective planner. */
 export function canStartPlannerBranch(g:Graph,nodeId:string){return canBeRoot(g,nodeId)||g.edges.some(e=>e.to===nodeId&&g.nodes.some(n=>n.id===e.from&&n.type!=='objective'));}
 export function allowedChildNodes(s:AppState,id:string,parentNodeId:string,kind?:ElementType){const g=activeStrategyGraph(s,id);return (g?.nodes??[]).filter(n=>(!kind||n.type===kind)&&g?.edges.some(e=>e.from===parentNodeId&&e.to===n.id));}
@@ -61,7 +62,8 @@ export function graphDataIssues(s:AppState,id:string,graph:Graph,bindings:Record
  const refs=designRecords(s,id).map(r=>{const nodeId=bindings[r.key]??r.nodeId,n=graph.nodes.find(n=>n.id===nodeId);return {...r,nodeId,parentId:Object.hasOwn(parentBindings,r.key)?parentBindings[r.key]||undefined:r.parentId,row:bindings[r.key]&&r.kind==='objective'?{...r.row,type:n?.objectiveKind??r.row.type}:r.row};}),issues:{key:string;name:string;message:string}[]=[];
  for(const r of refs){const n=graph.nodes.find(n=>n.id===r.nodeId);if(!n||n.type!==r.kind){issues.push({key:r.key,name:r.name,message:'اختر مستوى موجودًا من النوع الصحيح في الرسم.'});continue;}
   if(r.kind==='objective'&&r.row.type&&n.objectiveKind&&r.row.type!==n.objectiveKind)issues.push({key:r.key,name:r.name,message:'تصنيف الهدف لا يطابق المستوى المختار في الرسم.'});
-  if(r.parentId){const parent=refs.find(v=>v.id===r.parentId);if(!parent||!graph.edges.some(e=>e.from===parent.nodeId&&e.to===n.id))issues.push({key:r.key,name:r.name,message:'ارتباط العنصر الرئيسي لا يطابق علاقة مسموحة في الرسم.'});}
+  if(r.parentId?.startsWith('CONTENT-')){/* legacy link to a fixed statement; kept, never enforced */}
+  else if(r.parentId){const parent=refs.find(v=>v.id===r.parentId);if(!parent||!graph.edges.some(e=>e.from===parent.nodeId&&e.to===n.id))issues.push({key:r.key,name:r.name,message:'ارتباط العنصر الرئيسي لا يطابق علاقة مسموحة في الرسم.'});}
   else if(!canBeRoot(graph,n.id))issues.push({key:r.key,name:r.name,message:'هذا المستوى يحتاج عنصرًا رئيسيًا حسب الرسم.'});
   if(r.kind==='kpi')for(const child of r.row.children??[]){const target=refs.find(v=>v.kind==='kpi'&&v.id===child.id);if(!target||!graph.edges.some(e=>e.from===n.id&&e.to===target.nodeId))issues.push({key:r.key,name:r.name,message:'ربط المؤشرات المركبة لا يطابق علاقة مسموحة بين مستويات المؤشرات في الرسم.'});}
   if(n.multiple===false&&refs.filter(v=>v.nodeId===n.id).length>1)issues.push({key:r.key,name:r.name,message:'المستوى لا يسمح بأكثر من عنصر واحد.'});
@@ -109,7 +111,10 @@ export function validateDesignTransitions(previous:AppState,next:AppState,actorI
 }
 /** Enforce drawings on structural writes. Measurement and comments remain unaffected. */
 export function validateStructureChanges(previous:AppState,next:AppState){
- for(const strategy of next.manual?.strategies??[]){const graph=activeStrategyGraph(next,strategy.id),before=designRecords(previous,strategy.id),after=designRecords(next,strategy.id),changed=after.filter(r=>{const old=before.find(v=>v.key===r.key);return !old||stable([old.nodeId,old.parentId,old.kind,old.row.type,old.row.weight,old.row.children])!==stable([r.nodeId,r.parentId,r.kind,r.row.type,r.row.weight,r.row.children]);}),deleted=before.filter(r=>!after.some(v=>v.key===r.key));if(!changed.length&&!deleted.length)continue;
+ for(const strategy of next.manual?.strategies??[]){const graph=activeStrategyGraph(next,strategy.id),before=designRecords(previous,strategy.id),after=designRecords(next,strategy.id),changed=after.filter(r=>{const old=before.find(v=>v.key===r.key);return !old||stable([old.nodeId,old.parentId,old.kind,old.row.type,old.row.weight,old.row.children])!==stable([r.nodeId,r.parentId,r.kind,r.row.type,r.row.weight,r.row.children]);}),deleted=before.filter(r=>!after.some(v=>v.key===r.key));
+  // Mandatory inputs set in «إدارة البطاقات»: new records must fill them; existing records may not clear them.
+  if(graph){const custom=customFieldsFor(next,strategy.id);for(const r of after){const level=graph.nodes.find(n=>n.id===r.nodeId),missing=missingInputs(level,r.kind,r.row,custom);if(!missing.length)continue;const old=before.find(v=>v.key===r.key),was=old?missingInputs(level,old.kind,old.row,custom):[],added=missing.filter(m=>!was.includes(m));if(added.length)throw Error(r.name+': حقول إلزامية غير مكتملة — '+added.join('، '));}}
+  if(!changed.length&&!deleted.length)continue;
   if(!graph)throw Error('اعتمد رسم الاستراتيجية قبل إضافة عناصرها أو تغيير ارتباطاتها.');const changedIds=new Set([...changed,...deleted].map(r=>r.id));const issues=graphDataIssues(next,strategy.id,graph).filter(i=>changed.some(r=>r.key===i.key)||after.some(r=>!!r.parentId&&changedIds.has(r.parentId)&&i.key===r.key)||after.some(r=>r.kind==='kpi'&&(r.row.children??[]).some((c:{id:string})=>changedIds.has(c.id))&&i.key===r.key));if(issues.length)throw Error(issues[0].name+': '+issues[0].message);
   for(const r of changed)if(!before.some(v=>v.key===r.key)&&graph.nodes.find(n=>n.id===r.nodeId)?.integrated)throw Error('المستوى المحدد مصدر متكامل؛ الإضافة اليدوية غير متاحة له.');
  }
